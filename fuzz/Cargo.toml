@@ -1,0 +1,59 @@
+[package]
+name = "lytkit-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+lytkit-archive = { path = "../crates/archive" }
+lytkit-format = { path = "../crates/format" }
+
+# Kept out of the main workspace, since it needs a nightly toolchain.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "lz11"
+path = "fuzz_targets/lz11.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "darc"
+path = "fuzz_targets/darc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "clyt"
+path = "fuzz_targets/clyt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "clan"
+path = "fuzz_targets/clan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "clim"
+path = "fuzz_targets/clim.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cfnt"
+path = "fuzz_targets/cfnt.rs"
+test = false
+doc = false
+bench = false
