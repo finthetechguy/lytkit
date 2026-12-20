@@ -410,6 +410,7 @@ dependencies = [
  "flate2",
  "lytkit-archive",
  "lytkit-format",
+ "png",
 ]
 
 [[package]]

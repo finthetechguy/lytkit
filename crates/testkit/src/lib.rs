@@ -13,15 +13,27 @@ use lytkit_archive::{Darc, darc, lz11};
 /// Name of the environment variable that points at the corpus folder.
 pub const CORPUS_VAR: &str = "LYTKIT_CORPUS";
 
+/// Name of the environment variable that points at the folder of reference captures.
+pub const CAPTURES_VAR: &str = "LYTKIT_CAPTURES";
+
 /// Returns the corpus folder (a relative path starts at the workspace root), or `None` when `LYTKIT_CORPUS` is unset, and panics if it is not a folder.
 pub fn corpus_dir() -> Option<PathBuf> {
-    let value = std::env::var_os(CORPUS_VAR).filter(|v| !v.is_empty())?;
+    dir_from_env(CORPUS_VAR)
+}
+
+/// Returns the captures folder (a relative path starts at the workspace root), or `None` when `LYTKIT_CAPTURES` is unset, and panics if it is not a folder.
+pub fn captures_dir() -> Option<PathBuf> {
+    dir_from_env(CAPTURES_VAR)
+}
+
+fn dir_from_env(var: &str) -> Option<PathBuf> {
+    let value = std::env::var_os(var).filter(|v| !v.is_empty())?;
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(value);
     assert!(
         dir.is_dir(),
-        "{CORPUS_VAR} is set to {} but that is not a folder",
+        "{var} is set to {} but that is not a folder",
         dir.display()
     );
     Some(dir)
@@ -39,6 +51,56 @@ macro_rules! require_corpus {
             }
         }
     };
+}
+
+/// Evaluates to the captures folder, or prints a note and returns from the test when it is unset.
+#[macro_export]
+macro_rules! require_captures {
+    () => {
+        match $crate::captures_dir() {
+            Some(dir) => dir,
+            None => {
+                eprintln!("skipped: {} is not set", $crate::CAPTURES_VAR);
+                return;
+            }
+        }
+    };
+}
+
+/// Reads a file, unpacking it if it is gzip data. Panics if it cannot be read.
+pub fn read_unzipped(path: &Path) -> Vec<u8> {
+    let data = fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    if !data.starts_with(&[0x1f, 0x8b]) {
+        return data;
+    }
+    let mut raw = Vec::new();
+    flate2::read::GzDecoder::new(&data[..])
+        .read_to_end(&mut raw)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    raw
+}
+
+/// Reads an 8-bit RGB or RGBA PNG as width, height and RGBA pixels. Panics on anything else.
+pub fn read_png(path: &Path) -> (usize, usize, Vec<u8>) {
+    let file = fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut buf = vec![0; reader.output_buffer_size().expect("PNG size fits")];
+    let info = reader
+        .next_frame(&mut buf)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let (w, h) = (info.width as usize, info.height as usize);
+    assert_eq!(info.bit_depth, png::BitDepth::Eight, "{}", path.display());
+    let pixels = match info.color_type {
+        png::ColorType::Rgba => buf[..w * h * 4].to_vec(),
+        png::ColorType::Rgb => buf[..w * h * 3]
+            .chunks(3)
+            .flat_map(|c| [c[0], c[1], c[2], 255])
+            .collect(),
+        other => panic!("{}: {other:?} PNGs are not supported", path.display()),
+    };
+    (w, h, pixels)
 }
 
 /// Every archive under `root` (`*_LZ.bin`, `.arc`, `.darc`), sorted by path.

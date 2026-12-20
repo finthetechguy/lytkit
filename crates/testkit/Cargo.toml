@@ -13,6 +13,7 @@ repository.workspace = true
 flate2 = "1"
 lytkit-archive.workspace = true
 lytkit-format.workspace = true
+png = "0.18"
 
 [lints]
 workspace = true
