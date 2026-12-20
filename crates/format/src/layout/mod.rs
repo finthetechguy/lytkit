@@ -1,9 +1,14 @@
 //! Layout files (`CLYT`): screen settings, textures, fonts, materials, the pane tree and groups.
 
 mod info;
+mod material;
 mod names;
 
 pub use info::LayoutInfo;
+pub use material::{
+    AlphaCompare, BlendMode, Filter, Material, Materials, TevCombiner, TevStage, TexCoordGen,
+    TexMap, TexSrt, Wrap,
+};
 pub use names::NameList;
 
 use alloc::vec::Vec;
