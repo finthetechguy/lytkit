@@ -9,11 +9,13 @@
 
 extern crate alloc;
 
+pub mod blend;
 pub mod raster;
 pub mod target;
 pub mod tev;
 pub mod texture;
 
+pub use blend::BlendState;
 pub use raster::{Fragment, Gradient, Shader, Vertex, draw_quad, draw_triangle};
 pub use target::{Screen, Target};
 pub use tev::TevProgram;
