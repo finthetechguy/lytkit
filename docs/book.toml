@@ -1,0 +1,5 @@
+[book]
+title = "lytkit file format and behaviour spec"
+authors = ["The lytkit contributors"]
+language = "en"
+src = "src"
