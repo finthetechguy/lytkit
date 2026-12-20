@@ -3,15 +3,18 @@
 #![forbid(unsafe_code)]
 
 mod assets;
+mod fixtures;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
         Some("check-assets") => assets::run(&workspace_root()),
+        Some("fixtures") => fixtures::run(&workspace_root(), &args[1..]),
         _ => {
-            eprintln!("usage: cargo xtask <task>\n\ntasks:\n  check-assets");
+            eprintln!("usage: cargo xtask <task>\n\ntasks:\n  check-assets\n  fixtures [--check]");
             ExitCode::FAILURE
         }
     }

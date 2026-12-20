@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod fixtures;
+
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};

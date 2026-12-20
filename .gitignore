@@ -1,3 +1,5 @@
 /target/
 /private/
 /docs/book/
+/tests/fixtures/synthetic/*
+!/tests/fixtures/synthetic/SHA256SUMS

@@ -8,6 +8,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+lytkit-testkit.workspace = true
+sha2 = "0.10"
 
 [lints]
 workspace = true
