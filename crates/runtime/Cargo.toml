@@ -16,6 +16,7 @@ std = []
 [dependencies]
 lytkit-archive.workspace = true
 lytkit-format.workspace = true
+libm = "0.2"
 
 [dev-dependencies]
 lytkit-testkit.workspace = true

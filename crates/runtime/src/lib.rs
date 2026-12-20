@@ -10,11 +10,15 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+pub mod layout;
+pub mod math;
 pub mod resources;
 
 use alloc::string::String;
 use core::fmt;
 
+pub use layout::{Horizontal, Layout, Pane, PaneType, Vertical};
+pub use math::Mtx34;
 #[cfg(feature = "std")]
 pub use resources::FolderAccessor;
 pub use resources::{Accessor, DarcAccessor, MultiAccessor, Resources};

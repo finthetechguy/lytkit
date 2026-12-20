@@ -1,0 +1,552 @@
+//! A layout instance: pane state over a shared parsed layout.
+
+use alloc::string::{String, ToString};
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use lytkit_format::layout::{PaneKind, PaneNode};
+use lytkit_format::{Rgba, Vec2, Vec3};
+
+use crate::math::Mtx34;
+use crate::{Error, Resources};
+
+/// Where a pane's origin sits across its width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Horizontal {
+    /// The left edge.
+    Left,
+    /// The middle.
+    Center,
+    /// The right edge.
+    Right,
+}
+
+/// Where a pane's origin sits along its height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vertical {
+    /// The top edge.
+    Top,
+    /// The middle.
+    Center,
+    /// The bottom edge.
+    Bottom,
+}
+
+impl Horizontal {
+    /// The position stored as `v % 3`.
+    pub fn from_packed(v: u8) -> Self {
+        match v % 3 {
+            0 => Horizontal::Left,
+            1 => Horizontal::Center,
+            _ => Horizontal::Right,
+        }
+    }
+}
+
+impl Vertical {
+    /// The position stored as `v / 3 % 3`.
+    pub fn from_packed(v: u8) -> Self {
+        match v / 3 % 3 {
+            0 => Vertical::Top,
+            1 => Vertical::Center,
+            _ => Vertical::Bottom,
+        }
+    }
+}
+
+/// The kind of a pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneType {
+    /// Only groups and moves its children.
+    Null,
+    /// A textured quad.
+    Picture,
+    /// A text box.
+    Text,
+    /// A window with a content area and frames.
+    Window,
+    /// An area for hit tests.
+    Bounding,
+    /// A part that places another layout.
+    Part,
+}
+
+/// The state of one pane in a layout instance.
+///
+/// The public fields start as the file has them and can be changed freely, by the host or by animations.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pane {
+    name: String,
+    kind: PaneType,
+    index: usize,
+    parent: Option<usize>,
+    children: Vec<usize>,
+    material: Option<usize>,
+    origin: u8,
+    /// Shown or hidden. A hidden pane hides its children too.
+    pub visible: bool,
+    /// Whether this pane's alpha multiplies into its children's.
+    pub influenced_alpha: bool,
+    /// Alpha, 255 for opaque.
+    pub alpha: u8,
+    /// Position relative to the parent.
+    pub translate: Vec3,
+    /// Rotation about X, Y and Z, in degrees.
+    pub rotate: Vec3,
+    /// Scale.
+    pub scale: Vec2,
+    /// Width and height.
+    pub size: Vec2,
+    vertex_colors: [Rgba; 4],
+    global_matrix: Mtx34,
+    global_alpha: f32,
+}
+
+impl Pane {
+    fn new(node: &PaneNode, index: usize, parent: Option<usize>, materials: usize) -> Pane {
+        let p = &node.pane;
+        let (kind, material, vertex_colors) = match &p.kind {
+            PaneKind::Null { .. } => (PaneType::Null, None, [Rgba::WHITE; 4]),
+            PaneKind::Picture(v) => (PaneType::Picture, Some(v.material), v.vertex_colors),
+            PaneKind::Text(v) => (
+                PaneType::Text,
+                Some(v.material),
+                [v.top_color, v.top_color, v.bottom_color, v.bottom_color],
+            ),
+            PaneKind::Window(v) => (
+                PaneType::Window,
+                Some(v.content.material),
+                v.content.vertex_colors,
+            ),
+            PaneKind::Bounding { .. } => (PaneType::Bounding, None, [Rgba::WHITE; 4]),
+            PaneKind::Part { .. } => (PaneType::Part, None, [Rgba::WHITE; 4]),
+        };
+        Pane {
+            name: p.name.to_str().to_string(),
+            kind,
+            index,
+            parent,
+            children: Vec::new(),
+            material: material.map(usize::from).filter(|&m| m < materials),
+            origin: p.origin,
+            visible: p.visible(),
+            influenced_alpha: p.influences_alpha(),
+            alpha: p.alpha,
+            translate: p.translate,
+            rotate: p.rotate,
+            scale: p.scale,
+            size: p.size,
+            vertex_colors,
+            global_matrix: Mtx34::IDENTITY,
+            global_alpha: 1.0,
+        }
+    }
+
+    /// The pane's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The kind of pane.
+    pub fn kind(&self) -> PaneType {
+        self.kind
+    }
+
+    /// Index of the pane in [`Layout::panes`].
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    /// Index of the parent pane, `None` for the root.
+    pub fn parent(&self) -> Option<usize> {
+        self.parent
+    }
+
+    /// Indices of the child panes, in drawing order.
+    pub fn children(&self) -> &[usize] {
+        &self.children
+    }
+
+    /// Index of the material: a picture's or text box's, or a window's content material.
+    pub fn material(&self) -> Option<usize> {
+        self.material
+    }
+
+    /// Where the origin sits across the width.
+    pub fn origin_x(&self) -> Horizontal {
+        Horizontal::from_packed(self.origin)
+    }
+
+    /// Where the origin sits along the height.
+    pub fn origin_y(&self) -> Vertical {
+        Vertical::from_packed(self.origin)
+    }
+
+    /// The top left corner of the pane's rectangle, in its own space with Y up.
+    pub fn top_left(&self) -> Vec2 {
+        let (w, h) = (self.size.x, self.size.y);
+        let x = match self.origin_x() {
+            Horizontal::Left => 0.0,
+            Horizontal::Center => -w / 2.0,
+            Horizontal::Right => -w,
+        };
+        let y = match self.origin_y() {
+            Vertical::Top => 0.0,
+            Vertical::Center => h / 2.0,
+            Vertical::Bottom => h,
+        };
+        Vec2::new(x, y)
+    }
+
+    /// The colour of a corner: 0 top left, 1 top right, 2 bottom left, 3 bottom right.
+    ///
+    /// A text box has a top and a bottom text colour, so corners 0 and 1 share one, and so do 2 and 3.
+    pub fn vertex_color(&self, corner: usize) -> Rgba {
+        self.vertex_colors[corner & 3]
+    }
+
+    /// Sets the colour of a corner. For a text box this sets the top or bottom text colour.
+    pub fn set_vertex_color(&mut self, corner: usize, color: Rgba) {
+        let corner = corner & 3;
+        if self.kind == PaneType::Text {
+            let row = corner & 2;
+            self.vertex_colors[row] = color;
+            self.vertex_colors[row + 1] = color;
+        } else {
+            self.vertex_colors[corner] = color;
+        }
+    }
+
+    /// The four corner colours.
+    pub fn vertex_colors(&self) -> [Rgba; 4] {
+        self.vertex_colors
+    }
+
+    /// The transform from the pane's space to the screen, from the last [`Layout::calculate`].
+    pub fn global_matrix(&self) -> &Mtx34 {
+        &self.global_matrix
+    }
+
+    /// The alpha after inheriting from parents, 0 to 1, from the last [`Layout::calculate`].
+    pub fn global_alpha(&self) -> f32 {
+        self.global_alpha
+    }
+
+    /// True if a screen point (Y up, from the screen centre) is inside the pane's rectangle, edges
+    /// included. Uses the matrices from the last [`Layout::calculate`].
+    pub fn hit_test(&self, point: Vec2) -> bool {
+        let Some(inverse) = self.global_matrix.inverse() else {
+            return false;
+        };
+        let local = inverse.transform_2d(point);
+        let tl = self.top_left();
+        let (x0, x1) = (tl.x, tl.x + self.size.x);
+        let (y0, y1) = (tl.y - self.size.y, tl.y);
+        local.x >= x0.min(x1)
+            && local.x <= x0.max(x1)
+            && local.y >= y0.min(y1)
+            && local.y <= y0.max(y1)
+    }
+}
+
+/// A layout instance: its own pane state over a parsed layout that instances share.
+#[derive(Debug, Clone)]
+pub struct Layout {
+    resource: Arc<lytkit_format::Layout>,
+    name: String,
+    panes: Vec<Pane>,
+    offset: Vec2,
+}
+
+impl Layout {
+    /// Loads `<name>.bclyt`; the extension is optional.
+    pub fn create(resources: &Resources, name: &str) -> Result<Layout, Error> {
+        let base = strip_ext(name, ".bclyt");
+        let resource = resources.layout(&alloc::format!("{base}.bclyt"))?;
+        Ok(Layout::new(resource, base))
+    }
+
+    /// An instance of a parsed layout.
+    pub fn new(resource: Arc<lytkit_format::Layout>, name: &str) -> Layout {
+        let materials = resource.materials().len();
+        let mut panes = Vec::new();
+        if let Some(root) = resource.root_pane() {
+            add_panes(root, None, materials, &mut panes);
+        }
+        Layout {
+            resource,
+            name: name.to_string(),
+            panes,
+            offset: Vec2::default(),
+        }
+    }
+
+    /// The name it was made with, without the extension.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The parsed layout.
+    pub fn resource(&self) -> &Arc<lytkit_format::Layout> {
+        &self.resource
+    }
+
+    /// Width and height of the layout's screen.
+    pub fn size(&self) -> Vec2 {
+        self.resource
+            .info()
+            .map_or(Vec2::default(), |i| Vec2::new(i.width, i.height))
+    }
+
+    /// Every pane, parents before children. The root is first.
+    pub fn panes(&self) -> &[Pane] {
+        &self.panes
+    }
+
+    /// Every pane for changing.
+    pub fn panes_mut(&mut self) -> &mut [Pane] {
+        &mut self.panes
+    }
+
+    /// The root pane.
+    pub fn root(&self) -> Option<&Pane> {
+        self.panes.first()
+    }
+
+    /// Index of the first pane called `name`.
+    pub fn pane_index(&self, name: &str) -> Option<usize> {
+        self.panes.iter().position(|p| p.name == name)
+    }
+
+    /// The first pane called `name`.
+    pub fn find_pane(&self, name: &str) -> Option<&Pane> {
+        self.panes.iter().find(|p| p.name == name)
+    }
+
+    /// The first pane called `name`, for changing.
+    pub fn find_pane_mut(&mut self, name: &str) -> Option<&mut Pane> {
+        self.panes.iter_mut().find(|p| p.name == name)
+    }
+
+    /// Where the layout sits, in layout units with Y up, from the screen centre.
+    pub fn offset(&self) -> Vec2 {
+        self.offset
+    }
+
+    /// Moves the whole layout.
+    pub fn set_offset(&mut self, offset: Vec2) {
+        self.offset = offset;
+    }
+
+    /// True if the pane and all its parents are visible.
+    pub fn is_visible_in_tree(&self, index: usize) -> bool {
+        let mut at = Some(index);
+        while let Some(i) = at {
+            let Some(pane) = self.panes.get(i) else {
+                return false;
+            };
+            if !pane.visible {
+                return false;
+            }
+            at = pane.parent;
+        }
+        true
+    }
+
+    /// Works out every pane's global matrix and alpha.
+    pub fn calculate(&mut self) {
+        self.calculate_from(&Mtx34::IDENTITY, 1.0, false);
+    }
+
+    /// Works out every pane's global matrix and alpha below a parent transform and alpha.
+    pub fn calculate_from(&mut self, parent: &Mtx34, alpha: f32, influences: bool) {
+        if self.panes.is_empty() {
+            return;
+        }
+        let mut base = Vec3::new(self.offset.x, self.offset.y, 0.0);
+        if !self.resource.info().is_some_and(|i| i.draws_from_center()) {
+            let size = self.size();
+            base.x -= size.x / 2.0;
+            base.y += size.y / 2.0;
+        }
+        let start = parent.mul(&Mtx34::translate(base));
+        self.calculate_pane(0, &start, alpha, influences);
+    }
+
+    fn calculate_pane(&mut self, index: usize, parent: &Mtx34, alpha: f32, influences: bool) {
+        let pane = &mut self.panes[index];
+        pane.global_matrix = parent.mul(&Mtx34::srt(pane.translate, pane.rotate, pane.scale));
+        pane.global_alpha = f32::from(pane.alpha) / 255.0 * if influences { alpha } else { 1.0 };
+        let (matrix, alpha, influences) =
+            (pane.global_matrix, pane.global_alpha, pane.influenced_alpha);
+        for i in 0..self.panes[index].children.len() {
+            let child = self.panes[index].children[i];
+            self.calculate_pane(child, &matrix, alpha, influences);
+        }
+    }
+}
+
+fn add_panes(node: &PaneNode, parent: Option<usize>, materials: usize, out: &mut Vec<Pane>) {
+    let index = out.len();
+    out.push(Pane::new(node, index, parent, materials));
+    if let Some(p) = parent {
+        out[p].children.push(index);
+    }
+    for child in &node.children {
+        add_panes(child, Some(index), materials, out);
+    }
+}
+
+/// `name` without `ext` at its end, ignoring ASCII case.
+pub(crate) fn strip_ext<'a>(name: &'a str, ext: &str) -> &'a str {
+    match name.len().checked_sub(ext.len()) {
+        Some(at) if name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(ext) => {
+            &name[..at]
+        }
+        _ => name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DarcAccessor;
+    use lytkit_testkit::fixtures;
+
+    fn layout() -> Layout {
+        Layout::new(Arc::new(fixtures::layout()), "layout")
+    }
+
+    #[test]
+    fn creates_from_resources() {
+        let data = fixtures::all()
+            .into_iter()
+            .find(|(n, _)| n == "archive_LZ.bin")
+            .unwrap()
+            .1;
+        let res = Resources::new(DarcAccessor::read(&data).unwrap());
+        let a = Layout::create(&res, "layout").unwrap();
+        let b = Layout::create(&res, "layout.BCLYT").unwrap();
+        assert_eq!(a.name(), "layout");
+        assert_eq!(b.name(), "layout");
+        assert!(Arc::ptr_eq(a.resource(), b.resource()));
+        assert!(Layout::create(&res, "missing").is_err());
+    }
+
+    #[test]
+    fn pane_tree() {
+        let lyt = layout();
+        let names: Vec<&str> = lyt.panes().iter().map(Pane::name).collect();
+        assert_eq!(
+            names,
+            [
+                "RootPane",
+                "P_Picture",
+                "B_Hit",
+                "T_Text",
+                "W_Window",
+                "N_Part"
+            ]
+        );
+        let root = lyt.root().unwrap();
+        assert_eq!(root.children(), &[1, 3, 4, 5]);
+        assert_eq!(lyt.find_pane("B_Hit").unwrap().parent(), Some(1));
+        assert_eq!(lyt.pane_index("W_Window"), Some(4));
+        assert_eq!(
+            lyt.find_pane("P_Picture").unwrap().kind(),
+            PaneType::Picture
+        );
+        assert_eq!(lyt.find_pane("P_Picture").unwrap().material(), Some(1));
+        assert_eq!(lyt.find_pane("W_Window").unwrap().material(), Some(3));
+        assert!(lyt.find_pane("nope").is_none());
+    }
+
+    #[test]
+    fn text_colors_follow_rows() {
+        let mut lyt = layout();
+        let text = lyt.find_pane_mut("T_Text").unwrap();
+        assert_eq!(text.vertex_color(1), Rgba::WHITE);
+        assert_eq!(text.vertex_color(3), Rgba::new(200, 200, 255, 255));
+        text.set_vertex_color(1, Rgba::new(1, 2, 3, 4));
+        assert_eq!(text.vertex_color(0), Rgba::new(1, 2, 3, 4));
+        assert_eq!(text.vertex_color(2), Rgba::new(200, 200, 255, 255));
+        let pic = lyt.find_pane_mut("P_Picture").unwrap();
+        let before = pic.vertex_color(0);
+        pic.set_vertex_color(1, Rgba::new(9, 9, 9, 9));
+        assert_eq!(pic.vertex_color(0), before);
+    }
+
+    #[test]
+    fn matrices_and_alpha() {
+        let mut lyt = layout();
+        {
+            let panes = lyt.panes_mut();
+            panes[0].translate = Vec3::default();
+            panes[0].rotate = Vec3::default();
+            panes[0].scale = Vec2::new(2.0, 2.0);
+            panes[0].alpha = 128;
+            panes[0].influenced_alpha = true;
+            panes[1].rotate = Vec3::default();
+        }
+        // The fixture layout draws from the centre, so only the offset moves the root.
+        lyt.set_offset(Vec2::new(5.0, 0.0));
+        lyt.calculate();
+        let root = lyt.root().unwrap();
+        assert_eq!(
+            root.global_matrix().transform_2d(Vec2::default()),
+            Vec2::new(5.0, 0.0)
+        );
+        let pic = lyt.find_pane("P_Picture").unwrap();
+        assert_eq!(
+            pic.global_matrix().transform_2d(Vec2::default()),
+            Vec2::new(5.0 - 200.0, 20.0)
+        );
+        assert_eq!(root.global_alpha(), 128.0 / 255.0);
+        assert_eq!(pic.global_alpha(), 1.0 * (128.0 / 255.0));
+        // The picture does not pass its alpha on.
+        assert!(!pic.influenced_alpha);
+        assert_eq!(lyt.find_pane("B_Hit").unwrap().global_alpha(), 1.0);
+    }
+
+    #[test]
+    fn top_left_corner_origin() {
+        let mut file = fixtures::layout();
+        if let Some(lytkit_format::layout::Block::Info(i)) = file.blocks.first_mut() {
+            i.origin = 0;
+        }
+        let mut lyt = Layout::new(Arc::new(file), "corner");
+        lyt.panes_mut()[0].translate = Vec3::default();
+        lyt.panes_mut()[0].rotate = Vec3::default();
+        lyt.calculate();
+        let m = lyt.root().unwrap().global_matrix();
+        assert_eq!(m.transform_2d(Vec2::default()), Vec2::new(-200.0, 120.0));
+    }
+
+    #[test]
+    fn visibility_and_hits() {
+        let mut lyt = layout();
+        lyt.calculate();
+        let hit = lyt.pane_index("B_Hit").unwrap();
+        assert!(lyt.is_visible_in_tree(hit));
+        lyt.panes_mut()[1].visible = false;
+        assert!(!lyt.is_visible_in_tree(hit));
+        assert!(lyt.panes()[hit].visible);
+
+        let pane = &lyt.panes()[hit];
+        let centre = pane
+            .global_matrix()
+            .transform_2d(Vec2::new(pane.top_left().x + 1.0, pane.top_left().y - 1.0));
+        assert!(pane.hit_test(centre));
+        assert!(!pane.hit_test(Vec2::new(centre.x + 1000.0, centre.y)));
+    }
+
+    #[test]
+    fn origins() {
+        assert_eq!(Horizontal::from_packed(4), Horizontal::Center);
+        assert_eq!(Vertical::from_packed(4), Vertical::Center);
+        assert_eq!(Horizontal::from_packed(8), Horizontal::Right);
+        assert_eq!(Vertical::from_packed(8), Vertical::Bottom);
+        assert_eq!(strip_ext("a.BCLYT", ".bclyt"), "a");
+        assert_eq!(strip_ext("a", ".bclyt"), "a");
+    }
+}
