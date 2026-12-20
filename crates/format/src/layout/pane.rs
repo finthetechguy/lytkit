@@ -7,8 +7,9 @@
 use alloc::vec::Vec;
 
 use crate::error::{Context, Error, Result};
+use crate::layout::user_data::UserData;
 use crate::reader::Reader;
-use crate::section::{RawSection, SECTION_HEADER_SIZE, SectionRef, SectionWriter};
+use crate::section::{SECTION_HEADER_SIZE, SectionRef, SectionWriter};
 use crate::text::FixedName;
 use crate::types::{
     Rgba, TexCoords, Vec2, Vec3, VertexColors, read_vertex_colors, write_vertex_colors,
@@ -489,7 +490,7 @@ pub struct PaneNode {
     /// The pane.
     pub pane: Pane,
     /// The `usd1` section right after the pane, if there is one.
-    pub user_data: Option<RawSection>,
+    pub user_data: Option<UserData>,
     /// Child panes in order.
     pub children: Vec<PaneNode>,
 }
@@ -514,7 +515,7 @@ impl PaneNode {
         out.section(self.pane.kind.magic(), |w| self.pane.write(w))
             .context("pane")?;
         if let Some(user_data) = &self.user_data {
-            out.raw(user_data)?;
+            out.section(UserData::MAGIC, |w| user_data.write(w))?;
         }
         if !self.children.is_empty() {
             out.section(CHILDREN_START, |_| Ok(()))?;
@@ -553,8 +554,8 @@ fn read_node(sections: &[SectionRef<'_>], pos: &mut usize, depth: usize) -> Resu
     let pane = Pane::read(section.magic, &mut section.reader()).context(("section", index))?;
     *pos += 1;
     let mut node = PaneNode::new(pane);
-    if let Some(s) = sections.get(*pos).filter(|s| &s.magic == b"usd1") {
-        node.user_data = Some(s.to_raw());
+    if let Some(s) = sections.get(*pos).filter(|s| s.magic == UserData::MAGIC) {
+        node.user_data = Some(UserData::read(&mut s.reader()).context(("section", *pos))?);
         *pos += 1;
     }
     if sections
