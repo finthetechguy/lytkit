@@ -8,9 +8,11 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use lytkit_format::layout::PaneNode;
-use lytkit_format::{TexCoords, Vec2};
+use lytkit_format::font::GlyphSheets;
+use lytkit_format::layout::{Filter, PaneNode, Wrap};
+use lytkit_format::{Font, TexCoords, Vec2};
 use lytkit_runtime::{Layout, Pane, PaneType, Resources};
+use lytkit_texture::gpu_format;
 
 use crate::blend::BlendState;
 use crate::raster::{Fragment, Shader, Vertex, draw_quad};
@@ -50,11 +52,16 @@ impl Shader for MaterialShader {
     }
 }
 
+/// A font and its decoded glyph sheets.
+type FontSheets = (Arc<Font>, Vec<Option<Arc<TextureImage>>>);
+
 /// Draws layouts, keeping decoded textures between draws.
 #[derive(Debug)]
 pub struct Renderer<'r> {
     resources: &'r Resources,
     textures: BTreeMap<String, Option<Arc<TextureImage>>>,
+    // Keyed by the font's address; holding the font keeps that address from being reused.
+    sheets: BTreeMap<usize, FontSheets>,
 }
 
 impl<'r> Renderer<'r> {
@@ -63,6 +70,7 @@ impl<'r> Renderer<'r> {
         Renderer {
             resources,
             textures: BTreeMap::new(),
+            sheets: BTreeMap::new(),
         }
     }
 
@@ -87,9 +95,24 @@ impl<'r> Renderer<'r> {
         image
     }
 
-    /// Drops every decoded texture, so changed files are read again.
+    /// A decoded glyph sheet of a font, or `None` if it is missing or does not decode.
+    pub fn glyph_sheet(&mut self, font: &Arc<Font>, sheet: usize) -> Option<Arc<TextureImage>> {
+        let key = Arc::as_ptr(font) as usize;
+        let entry = self.sheets.entry(key).or_insert_with(|| {
+            let sheets = font.glyphs().map_or(Vec::new(), |g| {
+                (0..usize::from(g.sheet_count))
+                    .map(|i| decode_sheet(g, i).map(Arc::new))
+                    .collect()
+            });
+            (font.clone(), sheets)
+        });
+        entry.1.get(sheet).cloned().flatten()
+    }
+
+    /// Drops every decoded texture and glyph sheet, so changed files are read again.
     pub fn clear_cache(&mut self) {
         self.textures.clear();
+        self.sheets.clear();
     }
 
     /// Draws `layout` into `target`, using the matrices and alpha from its last
@@ -156,6 +179,7 @@ impl Draw<'_, '_> {
             match pane.kind() {
                 PaneType::Picture => self.picture(pane),
                 PaneType::Window => self.window(pane),
+                PaneType::Text => self.text(pane),
                 _ => {}
             }
         }
@@ -208,6 +232,71 @@ impl Draw<'_, '_> {
             [uv(0), uv(1), uv(2), uv(3)],
         );
         self.quad(material, &quad);
+    }
+
+    fn text(&mut self, pane: &Pane) {
+        let layout = self.layout;
+        let Some(material) = pane.material() else {
+            return;
+        };
+        let (Some(file), Some(state)) = (
+            layout.resource().materials().get(material),
+            layout.materials().get(material),
+        ) else {
+            return;
+        };
+        let Some(font) = layout.text_font(self.renderer.resources, pane.index()) else {
+            return;
+        };
+        let mut glyphs = pane.layout_text(&font);
+        glyphs.sort_by_key(|g| g.sheet);
+        let (top, bottom) = (pane.vertex_color(0), pane.vertex_color(2));
+        let blend = BlendState::new(file);
+        let mut shader: Option<(usize, Option<MaterialShader>)> = None;
+        for g in glyphs {
+            if shader.as_ref().is_none_or(|(sheet, _)| *sheet != g.sheet) {
+                let made = self.renderer.glyph_sheet(&font, g.sheet).map(|image| {
+                    let tev = TevProgram::for_text(
+                        file,
+                        state,
+                        image.is_luminance(),
+                        image.is_alpha_only(),
+                    );
+                    let sampler = Sampler {
+                        image: Some(image),
+                        wrap: [Wrap::Clamp; 2],
+                        min_filter: Filter::Linear,
+                        mag_filter: Filter::Linear,
+                        uv_set: 0,
+                        matrix: None,
+                    };
+                    MaterialShader::new(alloc::vec![sampler], tev, blend)
+                });
+                shader = Some((g.sheet, made));
+            }
+            let Some((_, Some(s))) = &shader else {
+                continue;
+            };
+            let uv = |u: f32, v: f32| [[u, v]; 3];
+            let quad = rect_quad(
+                self.target,
+                pane,
+                Rect {
+                    left: g.left,
+                    top: g.top,
+                    width: g.right - g.left,
+                    height: g.top - g.bottom,
+                },
+                [top, top, bottom, bottom],
+                [
+                    uv(g.u0, g.v0),
+                    uv(g.u1, g.v0),
+                    uv(g.u0, g.v1),
+                    uv(g.u1, g.v1),
+                ],
+            );
+            draw_quad(self.target, s, &quad);
+        }
     }
 
     fn window(&mut self, pane: &Pane) {
@@ -294,6 +383,18 @@ fn rect_quad(
     ]
 }
 
+fn decode_sheet(glyphs: &GlyphSheets, index: usize) -> Option<TextureImage> {
+    let size = glyphs.sheet_size as usize;
+    let data = glyphs.data.get(index * size..(index + 1) * size)?;
+    TextureImage::from_data(
+        data,
+        usize::from(glyphs.sheet_width),
+        usize::from(glyphs.sheet_height),
+        gpu_format(glyphs.sheet_format),
+    )
+    .ok()
+}
+
 /// The file's panes in the order the runtime numbers them: each pane, then its children.
 fn flatten<'a>(node: &'a PaneNode, out: &mut Vec<&'a lytkit_format::layout::Pane>) {
     out.push(&node.pane);
@@ -370,6 +471,41 @@ mod tests {
         let mut t = Target::for_screen(Screen::Top);
         r.render(&lyt, &mut t);
         assert!(t.pixels().iter().any(|&b| b != 0));
+    }
+
+    #[test]
+    fn draws_text() {
+        let res = resources();
+        let mut file = fixtures::layout();
+        file.materials_mut().unwrap()[2].tev_stages.clear();
+        let mut lyt = Layout::new(Arc::new(file), "layout");
+        for name in ["P_Picture", "W_Window"] {
+            lyt.find_pane_mut(name).unwrap().visible = false;
+        }
+        lyt.calculate();
+        let drawn = draw(&lyt, &res);
+        assert!(drawn.pixels().iter().any(|&b| b != 0));
+
+        let text = lyt.pane_index("T_Text").unwrap();
+        lyt.panes_mut()[text].text_mut().unwrap().set_text("");
+        assert!(draw(&lyt, &res).pixels().iter().all(|&b| b == 0));
+
+        // Without its font, a text box draws nothing.
+        let empty = Resources::new(lytkit_runtime::MultiAccessor::new());
+        lyt.panes_mut()[text].text_mut().unwrap().set_text("0123");
+        assert!(draw(&lyt, &empty).pixels().iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn caches_glyph_sheets() {
+        let font = Arc::new(fixtures::font());
+        let res = resources();
+        let mut r = Renderer::new(&res);
+        let a = r.glyph_sheet(&font, 0).unwrap();
+        assert!(a.is_alpha_only());
+        assert_eq!((a.width(), a.height()), (32, 32));
+        assert!(Arc::ptr_eq(&a, &r.glyph_sheet(&font, 0).unwrap()));
+        assert!(r.glyph_sheet(&font, 1).is_none());
     }
 
     #[test]
