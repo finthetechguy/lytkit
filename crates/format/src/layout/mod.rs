@@ -1,5 +1,11 @@
 //! Layout files (`CLYT`): screen settings, textures, fonts, materials, the pane tree and groups.
 
+mod info;
+mod names;
+
+pub use info::LayoutInfo;
+pub use names::NameList;
+
 use alloc::vec::Vec;
 
 use crate::common::FileKind;

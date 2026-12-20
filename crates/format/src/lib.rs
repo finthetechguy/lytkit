@@ -14,10 +14,12 @@ pub mod error;
 pub mod layout;
 pub mod reader;
 pub mod section;
+pub mod text;
 pub mod writer;
 
 pub use common::{FileHeader, FileId, FileKind, Flavor, identify};
 pub use error::{Context, Error, ErrorKind, PathSeg, Result};
 pub use reader::{Endian, Reader};
 pub use section::{RawSection, SectionFile};
+pub use text::FixedName;
 pub use writer::{Slot, Writer};
