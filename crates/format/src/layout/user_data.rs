@@ -103,7 +103,11 @@ impl UserData {
             }
             w.patch_offset(data, start).context(("entry", i))?;
             match &e.value {
-                UserDataValue::String(s) => write_cstring(w, s)?,
+                // The stored count gives the length, so a zero byte inside is kept.
+                UserDataValue::String(s) => {
+                    w.bytes(s.as_bytes());
+                    w.u8(0);
+                }
                 UserDataValue::Ints(v) => v.iter().for_each(|&x| w.i32(x)),
                 UserDataValue::Floats(v) => v.iter().for_each(|&x| w.f32(x)),
             }
@@ -181,6 +185,25 @@ mod tests {
         let mut w = Writer::new(Endian::Little);
         data.write(&mut w).unwrap();
         assert_eq!(w.into_inner(), body);
+    }
+
+    #[test]
+    fn string_with_zero_byte_round_trips() {
+        let data = UserData {
+            entries: vec![UserDataEntry {
+                name: "s".into(),
+                value: UserDataValue::String("a\0b".into()),
+                reserved: 0,
+            }],
+            reserved: 0,
+        };
+        let mut w = Writer::new(Endian::Little);
+        data.write(&mut w).unwrap();
+        let bytes = w.into_inner();
+        assert_eq!(
+            UserData::read(&mut Reader::new(&bytes, Endian::Little)).unwrap(),
+            data
+        );
     }
 
     #[test]

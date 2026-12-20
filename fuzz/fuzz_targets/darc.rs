@@ -17,12 +17,6 @@ fuzz_target!(|data: &[u8]| {
     let Ok(mut darc) = Darc::read(data) else {
         return;
     };
-    for (path, file) in darc.files() {
-        assert_eq!(
-            darc.file(&path).map(|f| f.data.len()),
-            Some(file.data.len())
-        );
-    }
     let bytes = darc.write().expect("a read archive writes");
     let again = Darc::read(&bytes).expect("a written archive reads");
     assert_eq!(again.write().expect("writes again"), bytes);

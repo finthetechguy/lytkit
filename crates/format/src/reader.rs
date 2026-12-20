@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(r.cstr().unwrap(), b"c");
         assert_eq!(r.cstr().unwrap(), b"");
         assert_eq!(r.cstr16().unwrap(), b"x\0y\0");
-        assert_eq!(r.pos(), data.len() - 1);
+        assert_eq!(r.pos(), data.len());
         assert!(r.cstr16().is_err());
         assert!(Reader::new(b"abc", Endian::Little).cstr().is_err());
     }

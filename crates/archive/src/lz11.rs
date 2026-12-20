@@ -191,7 +191,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             tokens = 0;
         }
         let (mut len, dist) = finder.longest(pos);
-        if len >= MIN_RUN && len < LAZY_LIMIT && pos + 1 < src.len() {
+        if (MIN_RUN..LAZY_LIMIT).contains(&len) && pos + 1 < src.len() {
             finder.insert(pos);
             let (next, _) = finder.longest(pos + 1);
             if next > len + 1 {

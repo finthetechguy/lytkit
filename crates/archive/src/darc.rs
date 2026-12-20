@@ -214,30 +214,36 @@ impl Darc {
 
     /// The file at `path`, if there is one.
     pub fn file(&self, path: &str) -> Option<&File> {
+        let route = self.route(path)?;
+        let (last, dirs) = route.split_last()?;
         let mut dir = &self.root;
-        let mut parts = split_path(path).peekable();
-        while let Some(part) = parts.next() {
-            let last = parts.peek().is_none();
-            dir = match find_child(dir, part, last)? {
+        for &i in dirs {
+            dir = match &dir.children[i] {
                 Node::Dir(d) => d,
-                Node::File(f) => return last.then_some(f),
+                Node::File(_) => return None,
             };
         }
-        None
+        match &dir.children[*last] {
+            Node::File(f) => Some(f),
+            Node::Dir(_) => None,
+        }
     }
 
     /// The file at `path` for changing, if there is one.
     pub fn file_mut(&mut self, path: &str) -> Option<&mut File> {
-        let mut dir = &mut self.root;
-        let mut parts = split_path(path).peekable();
-        while let Some(part) = parts.next() {
-            let last = parts.peek().is_none();
-            dir = match find_child_mut(dir, part, last)? {
-                Node::Dir(d) => d,
-                Node::File(f) => return last.then_some(f),
-            };
+        let route = self.route(path)?;
+        let (last, dirs) = route.split_last()?;
+        match &mut parent_mut(&mut self.root, dirs)?.children[*last] {
+            Node::File(f) => Some(f),
+            Node::Dir(_) => None,
         }
-        None
+    }
+
+    // Child indices from the root to the first file that `path` names.
+    fn route(&self, path: &str) -> Option<Vec<usize>> {
+        let parts: Vec<&str> = split_path(path).collect();
+        let mut route = Vec::new();
+        find_route(&self.root, &parts, &mut route).then_some(route)
     }
 
     /// Creates an empty little-endian archive.
@@ -281,11 +287,14 @@ impl Darc {
                 EntryKind::Dir { .. } => None,
             })
             .collect();
-        files.sort_by_key(|(i, f)| (f.order, *i));
+        // An empty file sits where the next file starts, so it sorts first and takes no alignment.
+        files.sort_by_key(|(i, f)| (f.order, !f.data.is_empty(), *i));
         let mut offsets = alloc::vec![0usize; count];
         let mut pos = table_end;
         for &(i, f) in &files {
-            pos = pos.next_multiple_of(data_align(&f.name));
+            if !f.data.is_empty() {
+                pos = pos.next_multiple_of(data_align(&f.name));
+            }
             offsets[i] = pos;
             pos += f.data.len();
         }
@@ -392,8 +401,14 @@ impl Darc {
 
     /// Removes a file and returns it. Directories left empty are kept.
     pub fn remove(&mut self, path: &str) -> Result<File> {
-        let parts: Vec<&str> = split_path(path).collect();
-        take_file(&mut self.root, &parts).ok_or_else(|| Error::invalid("no file with this path", 0))
+        let missing = || Error::invalid("no file with this path", 0);
+        let route = self.route(path).ok_or_else(missing)?;
+        let (last, dirs) = route.split_last().ok_or_else(missing)?;
+        let dir = parent_mut(&mut self.root, dirs).ok_or_else(missing)?;
+        match dir.children.remove(*last) {
+            Node::File(f) => Ok(f),
+            Node::Dir(_) => Err(missing()),
+        }
     }
 }
 
@@ -467,35 +482,6 @@ fn home_mut(root: &mut Dir) -> &mut Dir {
     }
 }
 
-fn take_file(dir: &mut Dir, parts: &[&str]) -> Option<File> {
-    let (first, rest) = parts.split_first()?;
-    for i in 0..dir.children.len() {
-        let hit = match &dir.children[i] {
-            Node::File(f) => rest.is_empty() && f.name == *first,
-            _ => false,
-        };
-        if hit {
-            return match dir.children.remove(i) {
-                Node::File(f) => Some(f),
-                Node::Dir(_) => None,
-            };
-        }
-        if let Node::Dir(d) = &mut dir.children[i] {
-            let found = if is_dot(&d.name) {
-                take_file(d, parts)
-            } else if !rest.is_empty() && d.name == *first {
-                take_file(d, rest)
-            } else {
-                None
-            };
-            if found.is_some() {
-                return found;
-            }
-        }
-    }
-    None
-}
-
 fn close_dirs(stack: &mut Vec<(Dir, usize)>, index: usize) {
     while stack.len() > 1 && stack.last().is_some_and(|(_, end)| *end <= index) {
         let Some((dir, _)) = stack.pop() else { return };
@@ -518,37 +504,35 @@ fn read_name(names: &Reader<'_>, offset: usize) -> Result<String> {
         .map_err(|_| names.invalid_at(offset, "name is not valid UTF-16"))
 }
 
-// Finds a child by name, looking through `.` directories on the way.
-fn find_child<'a>(dir: &'a Dir, name: &str, last: bool) -> Option<&'a Node> {
-    for child in &dir.children {
-        match child {
-            Node::Dir(d) if is_dot(&d.name) => {
-                if let Some(hit) = find_child(d, name, last) {
-                    return Some(hit);
-                }
-            }
-            Node::Dir(d) if !last && d.name == name => return Some(child),
-            Node::File(f) if last && f.name == name => return Some(child),
-            _ => {}
+// Finds the first file that `parts` names, looking through `.` directories and trying every match.
+fn find_route(dir: &Dir, parts: &[&str], route: &mut Vec<usize>) -> bool {
+    let Some((first, rest)) = parts.split_first() else {
+        return false;
+    };
+    for (i, child) in dir.children.iter().enumerate() {
+        route.push(i);
+        let found = match child {
+            Node::Dir(d) if is_dot(&d.name) => find_route(d, parts, route),
+            Node::Dir(d) => !rest.is_empty() && d.name == *first && find_route(d, rest, route),
+            Node::File(f) => rest.is_empty() && f.name == *first,
+        };
+        if found {
+            return true;
         }
+        route.pop();
     }
-    None
+    false
 }
 
-fn find_child_mut<'a>(dir: &'a mut Dir, name: &str, last: bool) -> Option<&'a mut Node> {
-    let index = dir.children.iter().position(|child| match child {
-        Node::Dir(d) if is_dot(&d.name) => find_child(d, name, last).is_some(),
-        Node::Dir(d) => !last && d.name == name,
-        Node::File(f) => last && f.name == name,
-    })?;
-    let through = matches!(&dir.children[index], Node::Dir(d) if is_dot(&d.name));
-    if !through {
-        return dir.children.get_mut(index);
+fn parent_mut<'a>(root: &'a mut Dir, dirs: &[usize]) -> Option<&'a mut Dir> {
+    let mut dir = root;
+    for &i in dirs {
+        dir = match dir.children.get_mut(i)? {
+            Node::Dir(d) => d,
+            Node::File(_) => return None,
+        };
     }
-    match &mut dir.children[index] {
-        Node::Dir(d) => find_child_mut(d, name, last),
-        Node::File(_) => None,
-    }
+    Some(dir)
 }
 
 fn walk<'a>(dir: &'a Dir, prefix: &mut String, out: &mut Vec<(String, &'a File)>) {
@@ -749,6 +733,36 @@ mod tests {
         assert_eq!(at("timg/t.bclim") % 0x80, 0);
         assert!(at("timg/t.bclim") > at("b.bin"));
         assert_eq!(back.write().unwrap(), bytes);
+    }
+
+    #[test]
+    fn lookup_tries_every_matching_route() {
+        let mut darc = Darc::new();
+        darc.root.children.push(Node::Dir(Dir {
+            name: "blyt".into(),
+            children: Vec::new(),
+        }));
+        darc.root.children.push(Node::Dir(Dir {
+            name: ".".into(),
+            children: Vec::new(),
+        }));
+        // The new file goes in "./blyt", behind the empty "blyt" that comes first.
+        darc.add("blyt/a.bin", vec![1]).unwrap();
+        assert_eq!(darc.file("blyt/a.bin").unwrap().data, [1]);
+        darc.file_mut("blyt/a.bin").unwrap().data.push(2);
+        assert_eq!(darc.remove("blyt/a.bin").unwrap().data, [1, 2]);
+        assert!(darc.file("blyt/a.bin").is_none());
+    }
+
+    #[test]
+    fn empty_files_keep_their_place() {
+        let mut darc = Darc::new();
+        darc.add("b.bin", vec![1; 3]).unwrap();
+        darc.add("a.bclim", Vec::new()).unwrap();
+        darc.add("c.bin", Vec::new()).unwrap();
+        let once = Darc::read(&darc.write().unwrap()).unwrap().write().unwrap();
+        let twice = Darc::read(&once).unwrap().write().unwrap();
+        assert_eq!(once, twice);
     }
 
     #[test]

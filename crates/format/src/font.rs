@@ -206,7 +206,7 @@ impl Font {
     pub fn write(&self) -> Result<Vec<u8>> {
         let mut w = Writer::new(self.header.endian);
         let slots = self.header.write(&mut w)?;
-        let mut info_slots: Option<[Slot; 3]> = None;
+        let mut info_slots: Vec<[Slot; 3]> = Vec::new();
         let mut firsts: [Option<usize>; 3] = [None; 3];
         let mut chains: [Vec<(usize, Slot)>; 2] = [Vec::new(), Vec::new()];
         for (i, block) in self.blocks.iter().enumerate() {
@@ -222,7 +222,7 @@ impl Font {
             let size = w.reserve_u32();
             let body = w.pos();
             match block {
-                FontBlock::Info(v) => info_slots = Some(write_info(&mut w, v)),
+                FontBlock::Info(v) => info_slots.push(write_info(&mut w, v)),
                 FontBlock::Glyphs(v) => {
                     firsts[0].get_or_insert(body);
                     write_glyphs(&mut w, v, self.pointer_base).context(("block", i))?;
@@ -249,7 +249,7 @@ impl Font {
                     .map_err(|_| Error::invalid("font is too large", at)),
             }
         };
-        if let Some(info) = info_slots {
+        for info in info_slots {
             for (slot, first) in info.into_iter().zip(firsts) {
                 w.patch_u32(slot, pointer(first)?)?;
             }
@@ -626,6 +626,17 @@ mod tests {
         assert_eq!(back.pointer_base, base);
         assert_eq!(back, sample(base));
         assert_eq!(back.glyphs().unwrap().data.len(), 0x80);
+    }
+
+    #[test]
+    fn every_info_block_gets_pointers() {
+        let mut font = sample(0);
+        let info = font.blocks[0].clone();
+        font.blocks.push(info);
+        let bytes = font.write().unwrap();
+        let back = Font::read(&bytes).unwrap();
+        assert_eq!(back.pointer_base, 0);
+        assert_eq!(back.write().unwrap(), bytes);
     }
 
     #[test]
