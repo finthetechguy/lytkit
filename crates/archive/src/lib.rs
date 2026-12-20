@@ -5,4 +5,6 @@
 
 extern crate alloc;
 
+pub mod lz11;
+
 pub use lytkit_format::{Context, Endian, Error, ErrorKind, Reader, Result, Writer};
