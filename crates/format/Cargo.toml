@@ -7,6 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+keywords = ["3ds", "bclyt", "bclan", "layout", "parser"]
+categories = ["parser-implementations", "game-development", "no-std"]
 
 [dependencies]
 

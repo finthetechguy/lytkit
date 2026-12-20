@@ -387,6 +387,7 @@ version = "0.0.0"
 dependencies = [
  "criterion",
  "libm",
+ "lytkit-archive",
  "lytkit-format",
  "lytkit-runtime",
  "lytkit-testkit",
