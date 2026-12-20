@@ -249,6 +249,10 @@ dependencies = [
 [[package]]
 name = "lytkit-render"
 version = "0.0.0"
+dependencies = [
+ "libm",
+ "lytkit-format",
+]
 
 [[package]]
 name = "lytkit-runtime"
