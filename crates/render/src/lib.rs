@@ -10,16 +10,28 @@
 extern crate alloc;
 
 pub mod blend;
+pub mod draw;
 pub mod raster;
 pub mod target;
 pub mod tev;
 pub mod texture;
 
 pub use blend::BlendState;
+pub use draw::{MaterialShader, Renderer};
 pub use raster::{Fragment, Gradient, Shader, Vertex, draw_quad, draw_triangle};
 pub use target::{Screen, Target};
 pub use tev::TevProgram;
 pub use texture::{Sampler, TextureImage};
+
+/// Draws `layout` into `target` with textures from `resources`. Call [`lytkit_runtime::Layout::calculate`]
+/// first.
+pub fn render(
+    layout: &lytkit_runtime::Layout,
+    resources: &lytkit_runtime::Resources,
+    target: &mut Target,
+) {
+    Renderer::new(resources).render(layout, target);
+}
 
 #[cfg(test)]
 pub(crate) mod test_util {
