@@ -20,11 +20,214 @@ pub use pane::{
 };
 pub use user_data::{UserData, UserDataEntry, UserDataValue};
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::common::FileKind;
-use crate::error::Result;
-use crate::section::SectionFile;
+use crate::common::{FileHeader, FileKind, Flavor};
+use crate::error::{Context, Error, Result};
+use crate::section::{RawSection, SectionFile, SectionWriter, read_sections};
+
+/// A layout file.
+///
+/// The sections are kept in file order as typed blocks, so writing a layout that was read gives the same
+/// bytes. Sections with no typed model are kept raw. Only 3DS layouts are typed for now; other flavors keep
+/// every section raw.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    /// The file header.
+    pub header: FileHeader,
+    /// The sections in file order.
+    pub blocks: Vec<Block>,
+}
+
+/// One section, or one tree of sections, of a layout.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Block {
+    /// `lyt1`.
+    Info(LayoutInfo),
+    /// `txl1`.
+    Textures(NameList),
+    /// `fnl1`.
+    Fonts(NameList),
+    /// `mat1`.
+    Materials(Materials),
+    /// A pane and everything below it.
+    Panes(PaneNode),
+    /// A group and the groups below it.
+    Groups(GroupNode),
+    /// A `usd1` section that does not follow a pane.
+    UserData(UserData),
+    /// A section with no typed model.
+    Raw(RawSection),
+}
+
+impl Layout {
+    /// Reads a layout.
+    pub fn read(data: &[u8]) -> Result<Layout> {
+        let magic = if data.starts_with(&FileKind::Layout.magic(Flavor::Ctr)) {
+            FileKind::Layout.magic(Flavor::Ctr)
+        } else {
+            FileKind::Layout.magic(Flavor::Cafe)
+        };
+        let (header, sections) = read_sections(data, magic)?;
+        let typed = magic == FileKind::Layout.magic(Flavor::Ctr);
+        let mut blocks = Vec::new();
+        let mut pos = 0;
+        while pos < sections.len() {
+            let s = &sections[pos];
+            let block = if !typed {
+                pos += 1;
+                Block::Raw(s.to_raw())
+            } else if is_pane(&s.magic) {
+                Block::Panes(PaneNode::read(&sections, &mut pos)?)
+            } else if s.magic == GROUP {
+                Block::Groups(GroupNode::read(&sections, &mut pos)?)
+            } else {
+                pos += 1;
+                let mut r = s.reader();
+                match &s.magic {
+                    b"lyt1" => Block::Info(LayoutInfo::read(&mut r).context("lyt1")?),
+                    b"txl1" => Block::Textures(NameList::read(&mut r).context("txl1")?),
+                    b"fnl1" => Block::Fonts(NameList::read(&mut r).context("fnl1")?),
+                    b"mat1" => Block::Materials(Materials::read(&mut r).context("mat1")?),
+                    b"usd1" => Block::UserData(UserData::read(&mut r).context("usd1")?),
+                    _ => Block::Raw(s.to_raw()),
+                }
+            };
+            blocks.push(block);
+        }
+        Ok(Layout { header, blocks })
+    }
+
+    /// Writes the layout from its typed data.
+    pub fn write(&self) -> Result<Vec<u8>> {
+        let mut out = SectionWriter::new(self.header.endian);
+        let slots = self.header.write(&mut out.w)?;
+        for (i, block) in self.blocks.iter().enumerate() {
+            match block {
+                Block::Info(v) => out.section(LayoutInfo::MAGIC, |w| v.write(w)),
+                Block::Textures(v) => out.section(NameList::TEXTURES, |w| v.write(w)),
+                Block::Fonts(v) => out.section(NameList::FONTS, |w| v.write(w)),
+                Block::Materials(v) => out.section(Materials::MAGIC, |w| v.write(w)),
+                Block::Panes(v) => v.write(&mut out),
+                Block::Groups(v) => v.write(&mut out),
+                Block::UserData(v) => out.section(UserData::MAGIC, |w| v.write(w)),
+                Block::Raw(v) => out.raw(v),
+            }
+            .context(("block", i))?;
+        }
+        let size = out.w.pos();
+        FileHeader::finish(&mut out.w, slots, size, out.count)?;
+        Ok(out.w.into_inner())
+    }
+
+    /// The console family of the layout.
+    pub fn flavor(&self) -> Flavor {
+        if self.header.magic == FileKind::Layout.magic(Flavor::Ctr) {
+            Flavor::Ctr
+        } else if self.header.endian == crate::Endian::Big {
+            Flavor::Cafe
+        } else {
+            Flavor::Nx
+        }
+    }
+
+    /// The `lyt1` section.
+    pub fn info(&self) -> Option<&LayoutInfo> {
+        self.blocks.iter().find_map(|b| match b {
+            Block::Info(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    /// Texture file names, in the order materials use.
+    pub fn textures(&self) -> &[String] {
+        self.blocks
+            .iter()
+            .find_map(|b| match b {
+                Block::Textures(v) => Some(v.names.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// Font file names, in the order text boxes use.
+    pub fn fonts(&self) -> &[String] {
+        self.blocks
+            .iter()
+            .find_map(|b| match b {
+                Block::Fonts(v) => Some(v.names.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// The materials, in the order panes use.
+    pub fn materials(&self) -> &[Material] {
+        self.blocks
+            .iter()
+            .find_map(|b| match b {
+                Block::Materials(v) => Some(v.materials.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// The materials for changing.
+    pub fn materials_mut(&mut self) -> Option<&mut Vec<Material>> {
+        self.blocks.iter_mut().find_map(|b| match b {
+            Block::Materials(v) => Some(&mut v.materials),
+            _ => None,
+        })
+    }
+
+    /// The root pane.
+    pub fn root_pane(&self) -> Option<&PaneNode> {
+        self.blocks.iter().find_map(|b| match b {
+            Block::Panes(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    /// The root pane for changing.
+    pub fn root_pane_mut(&mut self) -> Option<&mut PaneNode> {
+        self.blocks.iter_mut().find_map(|b| match b {
+            Block::Panes(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    /// The root group.
+    pub fn root_group(&self) -> Option<&GroupNode> {
+        self.blocks.iter().find_map(|b| match b {
+            Block::Groups(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    /// Every pane, parents before children.
+    pub fn panes(&self) -> impl Iterator<Item = &PaneNode> {
+        self.root_pane().into_iter().flat_map(PaneNode::iter)
+    }
+
+    /// The first pane with `name`.
+    pub fn pane(&self, name: &str) -> Option<&PaneNode> {
+        self.panes().find(|n| n.pane.name == name)
+    }
+
+    /// The first group with `name`.
+    pub fn group(&self, name: &str) -> Option<&Group> {
+        self.root_group()?.find(name)
+    }
+}
+
+impl TryFrom<&[u8]> for Layout {
+    type Error = Error;
+
+    fn try_from(data: &[u8]) -> Result<Layout> {
+        Layout::read(data)
+    }
+}
 
 /// A layout with every section kept as raw bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
