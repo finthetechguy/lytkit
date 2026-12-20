@@ -253,6 +253,7 @@ dependencies = [
  "libm",
  "lytkit-format",
  "lytkit-runtime",
+ "lytkit-testkit",
  "lytkit-texture",
 ]
 
