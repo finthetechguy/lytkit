@@ -106,6 +106,10 @@ enum Cmd {
         /// Outline bounding panes.
         #[arg(long)]
         bounds: bool,
+        /// Round vertex colours down as the console does, in place of to the nearest value as
+        /// emulators do.
+        #[arg(long)]
+        console_rounding: bool,
     },
 }
 
@@ -130,6 +134,7 @@ fn main() -> ExitCode {
             size,
             fonts,
             bounds,
+            console_rounding,
         } => render::run(&render::Options {
             source,
             layout,
@@ -142,6 +147,7 @@ fn main() -> ExitCode {
             size,
             fonts,
             bounds,
+            console_rounding,
         }),
     };
     match result {

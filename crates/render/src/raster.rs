@@ -46,10 +46,25 @@ pub struct Fragment {
     pub gradients: [Gradient; 3],
 }
 
+/// How an interpolated vertex colour becomes a byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorRounding {
+    /// To the nearest value, as emulators do.
+    #[default]
+    Nearest,
+    /// Down, as the console does. Shades between vertex colours come out up to one level darker.
+    Truncate,
+}
+
 /// Colours the pixels that a triangle covers.
 pub trait Shader {
     /// The new value of a pixel whose current value is `dst`, or `None` to leave it.
     fn shade(&self, frag: &Fragment, dst: [u8; 4]) -> Option<[u8; 4]>;
+
+    /// How the fragment colour is rounded before [`Shader::shade`] sees it.
+    fn color_rounding(&self) -> ColorRounding {
+        ColorRounding::Nearest
+    }
 }
 
 /// Draws a quad given as top left, top right, bottom right and bottom left corners.
@@ -99,6 +114,7 @@ pub fn draw_triangle<S: Shader + ?Sized>(
         is_top_left(p0, p1),
     ];
 
+    let rounding = shader.color_rounding();
     for y in min_y..=max_y {
         let py = y as f32 + 0.5;
         for x in min_x..=max_x {
@@ -114,7 +130,8 @@ pub fn draw_triangle<S: Shader + ?Sized>(
             let w1 = e[1] * inv_area;
             let w2 = 1.0 - w0 - w1;
             let lerp = |a: f32, b: f32, c: f32| a * w0 + b * w1 + c * w2;
-            let color = [0, 1, 2, 3].map(|c| to_u8(lerp(v0.color[c], v1.color[c], v2.color[c])));
+            let color = [0, 1, 2, 3]
+                .map(|c| color_byte(lerp(v0.color[c], v1.color[c], v2.color[c]), rounding));
             let uv = [0, 1, 2].map(|s| {
                 [
                     lerp(v0.uv[s][0], v1.uv[s][0], v2.uv[s][0]),
@@ -166,6 +183,14 @@ fn gradient(v0: &Vertex, v1: &Vertex, v2: &Vertex, set: usize) -> Gradient {
 }
 
 /// Rounds a 0 to 255 value to a byte, clamping values outside the range.
+fn color_byte(v: f32, rounding: ColorRounding) -> u8 {
+    match rounding {
+        ColorRounding::Nearest => to_u8(v),
+        // The small allowance keeps a colour that is the same at every vertex exact despite float error.
+        ColorRounding::Truncate => to_u8(v - 0.5 + 1.0 / 1024.0),
+    }
+}
+
 pub(crate) fn to_u8(v: f32) -> u8 {
     if v.is_nan() || v <= 0.0 {
         0
@@ -187,6 +212,55 @@ mod tests {
         fn shade(&self, frag: &Fragment, _dst: [u8; 4]) -> Option<[u8; 4]> {
             Some(frag.color)
         }
+    }
+
+    struct Rounded(ColorRounding);
+
+    impl Shader for Rounded {
+        fn shade(&self, frag: &Fragment, _dst: [u8; 4]) -> Option<[u8; 4]> {
+            Some(frag.color)
+        }
+
+        fn color_rounding(&self) -> ColorRounding {
+            self.0
+        }
+    }
+
+    #[test]
+    fn truncated_colours_round_down_but_keep_constants() {
+        let draw = |rounding, colors: [[f32; 4]; 4]| {
+            let mut t = Target::new(64, 4);
+            draw_quad(
+                &mut t,
+                &Rounded(rounding),
+                &rect(0.0, 0.0, 64.0, 4.0, colors),
+            );
+            t
+        };
+        let flat = [[255.0, 128.0, 3.0, 255.0]; 4];
+        assert_eq!(
+            draw(ColorRounding::Truncate, flat).pixels(),
+            draw(ColorRounding::Nearest, flat).pixels()
+        );
+
+        let black = [0.0, 0.0, 0.0, 255.0];
+        let white = [255.0, 255.0, 255.0, 255.0];
+        let ramp = [black, white, white, black];
+        let (near, trunc) = (
+            draw(ColorRounding::Nearest, ramp),
+            draw(ColorRounding::Truncate, ramp),
+        );
+        let (mut lower, mut same) = (0, 0);
+        for x in 0..64 {
+            let (n, t) = (near.pixel(x, 1)[0], trunc.pixel(x, 1)[0]);
+            assert!(t == n || t + 1 == n, "x {x}: {t} vs {n}");
+            if t < n {
+                lower += 1;
+            } else {
+                same += 1;
+            }
+        }
+        assert!(lower > 0 && same > 0, "{lower} lower, {same} same");
     }
 
     struct Count;

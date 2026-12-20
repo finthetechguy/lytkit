@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use lytkit_format::Vec2;
-use lytkit_render::{Scene, Screen, Target};
+use lytkit_render::{ColorRounding, Scene, Screen, Target};
 use lytkit_runtime::{Binding, DarcAccessor, Layout, Resources};
 use lytkit_testkit::fixtures;
 
@@ -41,9 +41,10 @@ fn layout(default_program: bool) -> Layout {
 pub fn renders() -> Vec<(&'static str, Target)> {
     let res = resources();
     let mut out = Vec::new();
-    let mut draw = |name, screen, layers: Vec<(Layout, Vec2)>, outline| {
+    let mut draw = |name, screen, layers: Vec<(Layout, Vec2)>, outline, rounding| {
         let mut scene = Scene::new();
         scene.bounding_outline = outline;
+        scene.color_rounding = rounding;
         for (layout, offset) in layers {
             scene.push(layout, &res, offset);
         }
@@ -56,12 +57,21 @@ pub fn renders() -> Vec<(&'static str, Target)> {
         Screen::Top,
         vec![(layout(false), Vec2::default())],
         None,
+        ColorRounding::Nearest,
     );
     draw(
         "default program",
         Screen::Bottom,
         vec![(layout(true), Vec2::default())],
         None,
+        ColorRounding::Nearest,
+    );
+    draw(
+        "truncated colours",
+        Screen::Bottom,
+        vec![(layout(true), Vec2::default())],
+        None,
+        ColorRounding::Truncate,
     );
     draw(
         "stacked",
@@ -71,6 +81,7 @@ pub fn renders() -> Vec<(&'static str, Target)> {
             (layout(true), Vec2::new(60.0, -10.0)),
         ],
         Some(lytkit_format::Rgba::new(255, 0, 255, 255)),
+        ColorRounding::Nearest,
     );
     for frame in [0.0, 25.0] {
         let mut posed = layout(true);
@@ -82,7 +93,13 @@ pub fn renders() -> Vec<(&'static str, Target)> {
         posed.animations_mut()[i].set_frame(frame);
         posed.update(0.0);
         let name = if frame == 0.0 { "posed 0" } else { "posed 25" };
-        draw(name, Screen::Top, vec![(posed, Vec2::default())], None);
+        draw(
+            name,
+            Screen::Top,
+            vec![(posed, Vec2::default())],
+            None,
+            ColorRounding::Nearest,
+        );
     }
     out
 }
@@ -91,6 +108,7 @@ pub fn renders() -> Vec<(&'static str, Target)> {
 const HASHES: &[(&str, u64)] = &[
     ("stored", 0x0f97_342e_324f_bb25),
     ("default program", 0x1115_437d_1979_da06),
+    ("truncated colours", 0x6479_f810_8a37_f7a5),
     ("stacked", 0xbabc_cc94_f699_2a97),
     ("posed 0", 0x9c9e_93c7_5591_1c1d),
     ("posed 25", 0xf399_300e_da12_70a1),

@@ -20,7 +20,7 @@ mod window;
 
 pub use blend::BlendState;
 pub use draw::{MaterialShader, Renderer};
-pub use raster::{Fragment, Gradient, Shader, Vertex, draw_quad, draw_triangle};
+pub use raster::{ColorRounding, Fragment, Gradient, Shader, Vertex, draw_quad, draw_triangle};
 pub use scene::{Layer, Scene};
 pub use target::{Screen, Target};
 pub use tev::TevProgram;

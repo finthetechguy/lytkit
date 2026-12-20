@@ -217,6 +217,7 @@ fn render_sizes() {
     assert_eq!(render(&[]), (400, 240));
     assert_eq!(render(&["--screen", "bottom"]), (320, 240));
     assert_eq!(render(&["--size", "64x32"]), (64, 32));
+    assert_eq!(render(&["--console-rounding"]), (400, 240));
 
     for bad in [
         vec!["render", &arc, "missing", "-o", &out],

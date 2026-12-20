@@ -15,7 +15,7 @@ use lytkit_runtime::{Layout, Pane, PaneType, Resources};
 use lytkit_texture::gpu_format;
 
 use crate::blend::BlendState;
-use crate::raster::{Fragment, Shader, Vertex, draw_quad};
+use crate::raster::{ColorRounding, Fragment, Shader, Vertex, draw_quad};
 use crate::target::Target;
 use crate::tev::TevProgram;
 use crate::texture::{Sampler, TextureImage};
@@ -26,6 +26,7 @@ pub struct MaterialShader {
     samplers: Vec<Sampler>,
     tev: TevProgram,
     blend: BlendState,
+    rounding: ColorRounding,
 }
 
 impl MaterialShader {
@@ -35,11 +36,21 @@ impl MaterialShader {
             samplers,
             tev,
             blend,
+            rounding: ColorRounding::Nearest,
         }
+    }
+
+    /// The same shader with vertex colours rounded as `rounding` says.
+    pub fn with_color_rounding(self, rounding: ColorRounding) -> MaterialShader {
+        MaterialShader { rounding, ..self }
     }
 }
 
 impl Shader for MaterialShader {
+    fn color_rounding(&self) -> ColorRounding {
+        self.rounding
+    }
+
     fn shade(&self, frag: &Fragment, dst: [u8; 4]) -> Option<[u8; 4]> {
         let mut tex = [[0u8; 4]; 3];
         for (slot, sampler) in tex.iter_mut().zip(&self.samplers) {
@@ -61,6 +72,8 @@ pub struct Renderer<'r> {
     /// The colour bounding panes are outlined with; `None`, the default, leaves them out as the console
     /// does.
     pub bounding_outline: Option<Rgba>,
+    /// How vertex colours are rounded; nearest by default.
+    pub color_rounding: ColorRounding,
     resources: &'r Resources,
     textures: BTreeMap<String, Option<Arc<TextureImage>>>,
     // Keyed by the font's address; holding the font keeps that address from being reused.
@@ -72,6 +85,7 @@ impl<'r> Renderer<'r> {
     pub fn new(resources: &'r Resources) -> Renderer<'r> {
         Renderer {
             bounding_outline: None,
+            color_rounding: ColorRounding::Nearest,
             resources,
             textures: BTreeMap::new(),
             sheets: BTreeMap::new(),
@@ -159,7 +173,10 @@ impl<'r> Renderer<'r> {
             .and_then(|s| s.image.as_ref())
             .is_some_and(|t| t.is_luminance());
         let tev = TevProgram::new(file, state, luminance);
-        Some(MaterialShader::new(samplers, tev, BlendState::new(file)))
+        Some(
+            MaterialShader::new(samplers, tev, BlendState::new(file))
+                .with_color_rounding(self.color_rounding),
+        )
     }
 }
 
@@ -291,6 +308,7 @@ impl Draw<'_, '_> {
                         matrix: None,
                     };
                     MaterialShader::new(alloc::vec![sampler], tev, blend)
+                        .with_color_rounding(self.renderer.color_rounding)
                 });
                 shader = Some((g.sheet, made));
             }

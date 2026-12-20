@@ -6,6 +6,7 @@ use lytkit_format::{Rgba, Vec2};
 use lytkit_runtime::{Layout, Resources};
 
 use crate::draw::Renderer;
+use crate::raster::ColorRounding;
 use crate::target::Target;
 
 /// One layout of a scene and where its files come from.
@@ -26,6 +27,8 @@ pub struct Scene<'a> {
     pub clear: Option<Rgba>,
     /// The colour bounding panes are outlined with; `None`, the default, leaves them out.
     pub bounding_outline: Option<Rgba>,
+    /// How vertex colours are rounded; nearest by default.
+    pub color_rounding: ColorRounding,
     /// The layouts, drawn first to last.
     pub layers: Vec<Layer<'a>>,
 }
@@ -36,6 +39,7 @@ impl<'a> Scene<'a> {
         Scene {
             clear: Some(Rgba::new(0, 0, 0, 255)),
             bounding_outline: None,
+            color_rounding: ColorRounding::Nearest,
             layers: Vec::new(),
         }
     }
@@ -70,6 +74,7 @@ impl<'a> Scene<'a> {
                 }
             };
             renderer.bounding_outline = self.bounding_outline;
+            renderer.color_rounding = self.color_rounding;
             renderer.render(&layer.layout, target);
         }
         target.make_opaque();

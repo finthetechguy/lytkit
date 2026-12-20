@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use clap::ValueEnum;
 use lytkit_format::{Font, Rgba, Vec2};
-use lytkit_render::{Scene, Target};
+use lytkit_render::{ColorRounding, Scene, Target};
 use lytkit_runtime::{Binding, DarcAccessor, FolderAccessor, Layout, Resources};
 
 use crate::Input;
@@ -35,6 +35,7 @@ pub(crate) struct Options {
     pub(crate) size: Option<String>,
     pub(crate) fonts: Vec<String>,
     pub(crate) bounds: bool,
+    pub(crate) console_rounding: bool,
 }
 
 pub(crate) fn run(opts: &Options) -> Result<(), String> {
@@ -72,6 +73,9 @@ pub(crate) fn run(opts: &Options) -> Result<(), String> {
     let mut scene = Scene::new();
     if opts.bounds {
         scene.bounding_outline = Some(Rgba::new(255, 0, 255, 255));
+    }
+    if opts.console_rounding {
+        scene.color_rounding = ColorRounding::Truncate;
     }
     scene.push(layout, &res, Vec2::default());
     let mut target = Target::new(width, height);

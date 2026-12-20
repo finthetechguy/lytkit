@@ -1,8 +1,9 @@
-//! Renders of System Settings screens compared with reference captures from an emulator.
+//! Renders of System Settings screens compared with reference captures from an emulator and the console.
 //!
 //! Needs `LYTKIT_CORPUS` (with `settings/` and `sysfont/`) and `LYTKIT_CAPTURES` (with
-//! `azahar/SystemSettings/screens/`). Each test is skipped when either is unset. Regions leave out what
-//! the files cannot know, such as text the app sets at run time; text tests supply that text.
+//! `azahar/SystemSettings/screens/` and `hardware/SystemSettings/screens/`). Each test is skipped when
+//! either is unset. Regions leave out what the files cannot know, such as text the app sets at run time;
+//! text tests supply that text.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use std::sync::Arc;
 
 use lytkit_format::animation::Keys;
 use lytkit_format::{Font, Vec2};
-use lytkit_render::{Scene, Target};
+use lytkit_render::{ColorRounding, Scene, Target};
 use lytkit_runtime::{Binding, DarcAccessor, Layout, Resources};
 use lytkit_testkit::{read_png, read_unzipped, require_captures, require_corpus};
 
@@ -23,6 +24,8 @@ pub struct Paths {
     pub system_font: PathBuf,
     /// The screen captures.
     pub screens: PathBuf,
+    /// Screen captures from the console itself.
+    pub hardware: PathBuf,
 }
 
 impl Paths {
@@ -32,6 +35,7 @@ impl Paths {
             settings: corpus.join("settings"),
             system_font: corpus.join("sysfont/cbf_std.bcfnt.gz"),
             screens: captures.join("azahar/SystemSettings/screens"),
+            hardware: captures.join("hardware/SystemSettings/screens"),
         }
     }
 }
@@ -199,6 +203,15 @@ impl Fonts {
 }
 
 fn render(paths: &Paths, spec: &SceneSpec, fonts: Option<&Fonts>) -> Target {
+    render_with(paths, spec, fonts, ColorRounding::Nearest)
+}
+
+fn render_with(
+    paths: &Paths,
+    spec: &SceneSpec,
+    fonts: Option<&Fonts>,
+    rounding: ColorRounding,
+) -> Target {
     let mut resources = BTreeMap::new();
     for (archive, ..) in spec.layers {
         resources.entry(*archive).or_insert_with(|| {
@@ -220,6 +233,7 @@ fn render(paths: &Paths, spec: &SceneSpec, fonts: Option<&Fonts>) -> Target {
         None => Target::new(spec.size.0, spec.size.1),
     };
     let mut scene = Scene::new();
+    scene.color_rounding = rounding;
     if spec.under.is_some() {
         scene.clear = None;
     }
@@ -593,6 +607,41 @@ pub fn check_posed_still(paths: &Paths) -> Vec<String> {
     Vec::new()
 }
 
+/// Regions without text against console captures. Truncated vertex colours must come closer than
+/// nearest rounding overall, be no worse in any region, and stay within 7 levels everywhere.
+pub fn check_hardware(paths: &Paths) -> Vec<String> {
+    let scenes = [
+        ("main_bottom", &MAIN_BOTTOM),
+        ("main_top", &MAIN_TOP),
+        ("datamgmt", &DATA_MANAGEMENT),
+        ("other_bottom", &OTHER_BOTTOM),
+    ];
+    let mut failures = Vec::new();
+    let (mut nearest_total, mut truncated_total) = (0.0, 0.0);
+    for (name, spec) in scenes {
+        let cap = read_png(&paths.hardware.join(format!("{name}.png"))).2;
+        let nearest = render_with(paths, spec, None, ColorRounding::Nearest);
+        let truncated = render_with(paths, spec, None, ColorRounding::Truncate);
+        for (_, what, x, y, w, h) in REGIONS.iter().filter(|r| r.0 == name) {
+            let (_, near_mean) = compare(&nearest, &cap, *x, *y, *w, *h);
+            let (max, mean) = compare(&truncated, &cap, *x, *y, *w, *h);
+            nearest_total += near_mean;
+            truncated_total += mean;
+            if max > 7 || mean > near_mean + 0.01 {
+                failures.push(format!(
+                    "{name} {what}: max {max}, mean {mean:.3} (nearest {near_mean:.3})"
+                ));
+            }
+        }
+    }
+    if truncated_total >= nearest_total {
+        failures.push(format!(
+            "truncation is not closer overall: {truncated_total:.3} vs {nearest_total:.3}"
+        ));
+    }
+    failures
+}
+
 fn paths(corpus: &Path, captures: &Path) -> Paths {
     Paths::new(corpus, captures)
 }
@@ -626,5 +675,13 @@ fn posed_still_matches_capture() {
     let corpus = require_corpus!();
     let captures = require_captures!();
     let failures = check_posed_still(&paths(&corpus, &captures));
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn truncated_colours_match_the_console() {
+    let corpus = require_corpus!();
+    let captures = require_captures!();
+    let failures = check_hardware(&paths(&corpus, &captures));
     assert!(failures.is_empty(), "{failures:#?}");
 }
