@@ -15,17 +15,19 @@ pub mod layout;
 pub mod material;
 pub mod math;
 pub mod resources;
+pub mod text;
 
 use alloc::string::String;
 use core::fmt;
 
 pub use animation::{Animation, Binding, PlayMode};
-pub use layout::{Horizontal, Layout, Pane, PaneType, Vertical};
+pub use layout::{Horizontal, Layout, Pane, PaneType, Vertical, top_left};
 pub use material::{Material, TexMtx};
 pub use math::Mtx34;
 #[cfg(feature = "std")]
 pub use resources::FolderAccessor;
 pub use resources::{Accessor, DarcAccessor, MultiAccessor, Resources};
+pub use text::{GlyphQuad, LineAlignment, TextParams, TextState, layout_text};
 
 /// Why a runtime object could not be made.
 #[derive(Debug, Clone, PartialEq)]

@@ -11,6 +11,7 @@ use crate::animation::player::Target;
 use crate::animation::{Animation, Binding};
 use crate::material::Material;
 use crate::math::Mtx34;
+use crate::text::{GlyphQuad, TextParams, TextState, layout_text};
 use crate::{Error, Resources};
 
 /// Where a pane's origin sits across its width.
@@ -86,6 +87,7 @@ pub struct Pane {
     children: Vec<usize>,
     material: Option<usize>,
     frame_materials: Vec<usize>,
+    text: Option<TextState>,
     origin: u8,
     /// Shown or hidden. A hidden pane hides its children too.
     pub visible: bool,
@@ -142,6 +144,10 @@ impl Pane {
             children: Vec::new(),
             material: material.map(usize::from).filter(|&m| m < materials),
             frame_materials,
+            text: match &p.kind {
+                PaneKind::Text(t) => Some(TextState::new(t)),
+                _ => None,
+            },
             origin: p.origin,
             visible: p.visible(),
             influenced_alpha: p.influences_alpha(),
@@ -203,18 +209,42 @@ impl Pane {
 
     /// The top left corner of the pane's rectangle, in its own space with Y up.
     pub fn top_left(&self) -> Vec2 {
-        let (w, h) = (self.size.x, self.size.y);
-        let x = match self.origin_x() {
-            Horizontal::Left => 0.0,
-            Horizontal::Center => -w / 2.0,
-            Horizontal::Right => -w,
-        };
-        let y = match self.origin_y() {
-            Vertical::Top => 0.0,
-            Vertical::Center => h / 2.0,
-            Vertical::Bottom => h,
-        };
-        Vec2::new(x, y)
+        top_left(self.origin_x(), self.origin_y(), self.size)
+    }
+
+    /// A text box's text state; `None` for other panes.
+    pub fn text(&self) -> Option<&TextState> {
+        self.text.as_ref()
+    }
+
+    /// A text box's text state for changing.
+    pub fn text_mut(&mut self) -> Option<&mut TextState> {
+        self.text.as_mut()
+    }
+
+    /// What places a text box's glyphs; `None` for other panes.
+    pub fn text_params(&self) -> Option<TextParams> {
+        let t = self.text.as_ref()?;
+        Some(TextParams {
+            pane_size: self.size,
+            origin_x: self.origin_x(),
+            origin_y: self.origin_y(),
+            position_x: t.position_x,
+            position_y: t.position_y,
+            line_alignment: t.line_alignment,
+            font_size: t.font_size,
+            char_space: t.char_space,
+            line_space: t.line_space,
+            shrink_to_fit: t.shrink_to_fit,
+        })
+    }
+
+    /// Places a text box's glyphs with `font`. Empty for other panes.
+    pub fn layout_text(&self, font: &lytkit_format::Font) -> Vec<GlyphQuad> {
+        match (self.text.as_ref(), self.text_params()) {
+            (Some(t), Some(params)) => layout_text(font, &t.text, &params),
+            _ => Vec::new(),
+        }
     }
 
     /// The colour of a corner: 0 top left, 1 top right, 2 bottom left, 3 bottom right.
@@ -266,6 +296,21 @@ impl Pane {
             && local.y >= y0.min(y1)
             && local.y <= y0.max(y1)
     }
+}
+
+/// The top left corner of a rectangle of `size` whose origin sits at `x`, `y`, in its own space with Y up.
+pub fn top_left(x: Horizontal, y: Vertical, size: Vec2) -> Vec2 {
+    let left = match x {
+        Horizontal::Left => 0.0,
+        Horizontal::Center => -size.x / 2.0,
+        Horizontal::Right => -size.x,
+    };
+    let top = match y {
+        Vertical::Top => 0.0,
+        Vertical::Center => size.y / 2.0,
+        Vertical::Bottom => size.y,
+    };
+    Vec2::new(left, top)
 }
 
 /// A layout instance: its own pane state over a parsed layout that instances share.
@@ -382,6 +427,16 @@ impl Layout {
     /// The material of a pane: a picture's or text box's, or a window's content material.
     pub fn pane_material(&self, pane: usize) -> Option<&Material> {
         self.materials.get(self.panes.get(pane)?.material?)
+    }
+
+    /// The font of a text box, found through `resources` by the layout's font list.
+    pub fn text_font(
+        &self,
+        resources: &Resources,
+        pane: usize,
+    ) -> Option<Arc<lytkit_format::Font>> {
+        let index = self.panes.get(pane)?.text.as_ref()?.font;
+        resources.font(self.resource.fonts().get(index)?)
     }
 
     /// Texture names that materials point at: the file's list, then any added later.
@@ -710,6 +765,29 @@ mod tests {
         mat.white = Rgba::new(1, 2, 3, 4);
         assert_eq!(lyt.materials()[1].white, Rgba::new(1, 2, 3, 4));
         assert_ne!(lyt.resource().materials()[1].white, Rgba::new(1, 2, 3, 4));
+    }
+
+    #[test]
+    fn text_boxes() {
+        let mut lyt = layout();
+        let t = lyt.pane_index("T_Text").unwrap();
+        assert_eq!(
+            lyt.panes()[t].text().unwrap().text_string(),
+            "Hello, lytkit!"
+        );
+        assert!(lyt.root().unwrap().text().is_none());
+        let font = fixtures::font();
+        let before = lyt.panes()[t].layout_text(&font).len();
+        lyt.panes_mut()[t].text_mut().unwrap().set_text("0");
+        assert!(lyt.panes()[t].layout_text(&font).len() < before);
+        let data = fixtures::all()
+            .into_iter()
+            .find(|(n, _)| n == "archive_LZ.bin")
+            .unwrap()
+            .1;
+        let res = Resources::new(DarcAccessor::read(&data).unwrap());
+        assert!(lyt.text_font(&res, t).is_some());
+        assert!(lyt.text_font(&res, 0).is_none());
     }
 
     #[test]
