@@ -4,6 +4,7 @@
 
 mod archive;
 mod info;
+mod render;
 mod tree;
 
 use std::fs;
@@ -70,6 +71,42 @@ enum Cmd {
         #[arg(short, long)]
         out: PathBuf,
     },
+    /// Draw a layout to a PNG.
+    Render {
+        /// The `.arc` or `*_LZ.bin` archive, or a folder with `blyt/`, `timg/`, `anim/` and `font/`.
+        source: PathBuf,
+        /// Name of the layout, with or without `.bclyt`.
+        layout: String,
+        /// The PNG to write. With `--frames`, each frame goes to `<name>_<frame>.png` next to it.
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Animation to pose the layout with. Repeat to add more; later ones win where they overlap.
+        #[arg(long = "anim")]
+        anims: Vec<String>,
+        /// Animation frame to draw.
+        #[arg(long, default_value_t = 0.0)]
+        frame: f32,
+        /// Frames to draw as a numbered sequence: `START..END` leaves END out, `START..=END` keeps it.
+        #[arg(long)]
+        frames: Option<String>,
+        /// What the animations drive: a group name, `NAME+` for the group with its panes' descendants,
+        /// or `all`. By default, the first group the animation names.
+        #[arg(long)]
+        bind: Option<String>,
+        /// Screen size to draw at.
+        #[arg(long, value_enum, default_value_t = render::Screen::Top)]
+        screen: render::Screen,
+        /// Size to draw at, as `WIDTHxHEIGHT`, in place of the screen size.
+        #[arg(long)]
+        size: Option<String>,
+        /// A font for a name the layout uses, as `NAME=path`. Repeat for more. A `cbf_*` name also
+        /// becomes the system font.
+        #[arg(long = "font")]
+        fonts: Vec<String>,
+        /// Outline bounding panes.
+        #[arg(long)]
+        bounds: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -81,6 +118,31 @@ fn main() -> ExitCode {
         Cmd::Extract { archive, out } => archive::extract(&archive, &out),
         Cmd::Compress { input, out } => archive::compress(&input, &out),
         Cmd::Decompress { input, out } => archive::decompress(&input, &out),
+        Cmd::Render {
+            source,
+            layout,
+            out,
+            anims,
+            frame,
+            frames,
+            bind,
+            screen,
+            size,
+            fonts,
+            bounds,
+        } => render::run(&render::Options {
+            source,
+            layout,
+            out,
+            anims,
+            frame,
+            frames,
+            bind,
+            screen,
+            size,
+            fonts,
+            bounds,
+        }),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

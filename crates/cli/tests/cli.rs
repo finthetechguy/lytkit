@@ -188,3 +188,132 @@ fn compress_round_trip() {
     let (ok, _, err) = run(&["decompress", &path(&dir, "layout.bclyt"), "-o", &unpacked]);
     assert!(!ok && err.contains("not LZ11 data"));
 }
+
+/// Width, height and RGBA pixels of a PNG.
+fn read_png(path: &str) -> (u32, u32, Vec<u8>) {
+    let dec = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()));
+    let mut reader = dec.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    buf.truncate(info.buffer_size());
+    (info.width, info.height, buf)
+}
+
+#[test]
+fn render_sizes() {
+    let dir = fixture_dir("render_sizes");
+    let arc = path(&dir, "archive_LZ.bin");
+    let out = path(&dir, "out.png");
+    let render = |extra: &[&str]| {
+        let mut args = vec!["render", &arc, "layout", "-o", &out];
+        args.extend_from_slice(extra);
+        let (ok, _, err) = run(&args);
+        assert!(ok, "{err}");
+        let (w, h, px) = read_png(&out);
+        assert!(px.chunks(4).all(|p| p[3] == 255));
+        (w, h)
+    };
+    assert_eq!(render(&[]), (400, 240));
+    assert_eq!(render(&["--screen", "bottom"]), (320, 240));
+    assert_eq!(render(&["--size", "64x32"]), (64, 32));
+
+    for bad in [
+        vec!["render", &arc, "missing", "-o", &out],
+        vec!["render", &arc, "layout", "-o", &out, "--size", "0x0"],
+        vec!["render", &arc, "layout", "-o", &out, "--frames", "5..2"],
+        vec!["render", &arc, "layout", "-o", &out, "--font", "nofile"],
+        vec!["render", &arc, "layout", "-o", &out, "--anim", "missing"],
+    ] {
+        let (ok, _, err) = run(&bad);
+        assert!(!ok && err.starts_with("lytkit: "), "{bad:?}");
+    }
+}
+
+#[test]
+fn render_animation_frames() {
+    let dir = fixture_dir("render_animation_frames");
+    let arc = path(&dir, "archive_LZ.bin");
+    let pose = |frame: &str, name: &str| {
+        let out = path(&dir, name);
+        let args = [
+            "render",
+            &arc,
+            "layout",
+            "-o",
+            &out,
+            "--bounds",
+            "--anim",
+            "animation",
+            "--frame",
+            frame,
+        ];
+        let (ok, _, err) = run(&args);
+        assert!(ok, "{err}");
+        read_png(&out).2
+    };
+    let start = pose("0", "start.png");
+    // The bounding pane is drawn in magenta, and the animation moves its parent.
+    assert!(start.chunks(4).any(|p| p[..3] == [255, 0, 255]));
+    assert_ne!(start, pose("15", "middle.png"));
+
+    let seq = path(&dir, "seq.png");
+    let args = [
+        "render",
+        &arc,
+        "layout",
+        "-o",
+        &seq,
+        "--anim",
+        "animation",
+        "--frames",
+        "0..3",
+        "--bind",
+        "all",
+    ];
+    let (ok, _, err) = run(&args);
+    assert!(ok, "{err}");
+    for n in 0..3 {
+        assert!(dir.join(format!("seq_{n:04}.png")).is_file());
+    }
+    assert!(!dir.join("seq_0003.png").exists());
+
+    let bad = [
+        "render",
+        &arc,
+        "layout",
+        "-o",
+        &seq,
+        "--anim",
+        "animation",
+        "--bind",
+        "G_None",
+    ];
+    assert!(!run(&bad).0);
+}
+
+#[test]
+fn render_fonts_and_folders() {
+    let dir = fixture_dir("render_fonts_and_folders");
+    let arc = path(&dir, "archive_LZ.bin");
+    let out = path(&dir, "out.png");
+    let font = format!("font.bcfnt={}", path(&dir, "font.bcfnt"));
+    let (ok, _, err) = run(&["render", &arc, "layout", "-o", &out, "--font", &font]);
+    assert!(ok, "{err}");
+
+    // A loose folder in the usual layout works like an archive.
+    let root = dir.join("romfs");
+    for (sub, ext) in [("blyt", "bclyt"), ("timg", "bclim"), ("font", "bcfnt")] {
+        fs::create_dir_all(root.join(sub)).unwrap();
+        for entry in fs::read_dir(&dir).unwrap() {
+            let p = entry.unwrap().path();
+            if p.extension().is_some_and(|e| e == ext) {
+                fs::copy(&p, root.join(sub).join(p.file_name().unwrap())).unwrap();
+            }
+        }
+    }
+    let folder = root.to_str().unwrap().to_string();
+    let (ok, _, err) = run(&["render", &folder, "layout", "-o", &out]);
+    assert!(ok, "{err}");
+    assert_eq!(read_png(&out).0, 400);
+}
