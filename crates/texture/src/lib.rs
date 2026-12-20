@@ -7,6 +7,7 @@
 extern crate alloc;
 
 pub mod decode;
+pub mod encode;
 pub mod etc1;
 pub mod tile;
 
@@ -15,6 +16,7 @@ use core::fmt;
 use lytkit_format::TextureFormat;
 
 pub use decode::{Image, decode, decode_texture, gpu_format};
+pub use encode::encode;
 pub use tile::{padded_side, padded_size, tile, untile};
 
 /// Why an image could not be converted.
