@@ -1,6 +1,18 @@
 //! Read and write layout, animation, texture and font files.
+//!
+//! Parsers never panic on bad input. They return an [`Error`] with the file offset and the path of the
+//! structure that failed.
 
+#![deny(missing_docs)]
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+
+pub mod error;
+pub mod reader;
+pub mod writer;
+
+pub use error::{Context, Error, ErrorKind, PathSeg, Result};
+pub use reader::{Endian, Reader};
+pub use writer::{Slot, Writer};

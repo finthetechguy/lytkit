@@ -10,6 +10,11 @@ license = "MIT"
 authors = ["The lytkit contributors"]
 repository = "https://github.com/finthetechguy/lytkit"
 
+[workspace.dependencies]
+lytkit-archive = { path = "crates/archive", version = "0.0.0" }
+lytkit-format = { path = "crates/format", version = "0.0.0" }
+lytkit-testkit = { path = "crates/testkit" }
+
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
