@@ -185,12 +185,23 @@ mod tests {
     fn inverse() {
         let m = Mtx34::srt(
             Vec3::new(5.0, -7.0, 1.0),
-            Vec3::new(10.0, 20.0, 30.0),
+            Vec3::new(0.0, 0.0, 30.0),
             Vec2::new(2.0, 0.5),
         );
         let p = Vec2::new(3.0, 4.0);
         let back = m.inverse().unwrap().transform_2d(m.transform_2d(p));
         assert!(close(back, p));
+        let m = Mtx34::srt(
+            Vec3::new(5.0, -7.0, 1.0),
+            Vec3::new(10.0, 20.0, 30.0),
+            Vec2::new(2.0, 0.5),
+        );
+        let id = m.mul(&m.inverse().unwrap());
+        for (row, want) in id.m.iter().zip(Mtx34::IDENTITY.m) {
+            for (v, w) in row.iter().zip(want) {
+                assert!((v - w).abs() < 1e-5);
+            }
+        }
         let flat = Mtx34::srt(Vec3::default(), Vec3::default(), Vec2::new(0.0, 1.0));
         assert!(flat.inverse().is_none());
     }
