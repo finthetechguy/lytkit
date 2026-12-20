@@ -11,9 +11,11 @@ extern crate alloc;
 
 pub mod raster;
 pub mod target;
+pub mod texture;
 
 pub use raster::{Fragment, Gradient, Shader, Vertex, draw_quad, draw_triangle};
 pub use target::{Screen, Target};
+pub use texture::{Sampler, TextureImage};
 
 #[cfg(test)]
 pub(crate) mod test_util {

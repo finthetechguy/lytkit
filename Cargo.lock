@@ -252,6 +252,8 @@ version = "0.0.0"
 dependencies = [
  "libm",
  "lytkit-format",
+ "lytkit-runtime",
+ "lytkit-texture",
 ]
 
 [[package]]
