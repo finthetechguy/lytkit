@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use lytkit_format::font::GlyphSheets;
 use lytkit_format::layout::{Filter, PaneNode, Wrap};
-use lytkit_format::{Font, TexCoords, Vec2};
+use lytkit_format::{Font, Rgba, TexCoords, Vec2};
 use lytkit_runtime::{Layout, Pane, PaneType, Resources};
 use lytkit_texture::gpu_format;
 
@@ -58,6 +58,9 @@ type FontSheets = (Arc<Font>, Vec<Option<Arc<TextureImage>>>);
 /// Draws layouts, keeping decoded textures between draws.
 #[derive(Debug)]
 pub struct Renderer<'r> {
+    /// The colour bounding panes are outlined with; `None`, the default, leaves them out as the console
+    /// does.
+    pub bounding_outline: Option<Rgba>,
     resources: &'r Resources,
     textures: BTreeMap<String, Option<Arc<TextureImage>>>,
     // Keyed by the font's address; holding the font keeps that address from being reused.
@@ -68,6 +71,7 @@ impl<'r> Renderer<'r> {
     /// A renderer that finds textures and fonts through `resources`.
     pub fn new(resources: &'r Resources) -> Renderer<'r> {
         Renderer {
+            bounding_outline: None,
             resources,
             textures: BTreeMap::new(),
             sheets: BTreeMap::new(),
@@ -175,6 +179,9 @@ impl Draw<'_, '_> {
         if !pane.visible {
             return;
         }
+        if let (PaneType::Bounding, Some(color)) = (pane.kind(), self.renderer.bounding_outline) {
+            self.outline(pane, color);
+        }
         if pane.global_alpha() > 0.0 {
             match pane.kind() {
                 PaneType::Picture => self.picture(pane),
@@ -232,6 +239,19 @@ impl Draw<'_, '_> {
             [uv(0), uv(1), uv(2), uv(3)],
         );
         self.quad(material, &quad);
+    }
+
+    fn outline(&mut self, pane: &Pane, color: Rgba) {
+        let tl = pane.top_left();
+        let (w, h) = (pane.size.x, pane.size.y);
+        let m = pane.global_matrix();
+        let corners = [(0.0, 0.0), (w, 0.0), (w, -h), (0.0, -h)].map(|(x, y)| {
+            self.target
+                .project(m.transform_2d(Vec2::new(tl.x + x, tl.y + y)))
+        });
+        for i in 0..4 {
+            line(self.target, corners[i], corners[(i + 1) % 4], color);
+        }
     }
 
     fn text(&mut self, pane: &Pane) {
@@ -381,6 +401,38 @@ fn rect_quad(
         corner(x1, y1, 3),
         corner(x0, y1, 2),
     ]
+}
+
+/// Draws a line one pixel wide, reaching half a pixel past each end so corners close.
+fn line(target: &mut Target, a: [f32; 2], b: [f32; 2], color: Rgba) {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len = libm::sqrtf(dx * dx + dy * dy);
+    if !len.is_finite() || len <= 0.0 {
+        return;
+    }
+    let (ux, uy) = (dx / len * 0.5, dy / len * 0.5);
+    let corner = |p: [f32; 2], along: f32, side: f32| Vertex {
+        pos: [p[0] + ux * along - uy * side, p[1] + uy * along + ux * side],
+        color: [0.0; 4],
+        uv: [[0.0; 2]; 3],
+    };
+    let quad = [
+        corner(a, -1.0, -1.0),
+        corner(b, 1.0, -1.0),
+        corner(b, 1.0, 1.0),
+        corner(a, -1.0, 1.0),
+    ];
+    draw_quad(target, &Solid(color), &quad);
+}
+
+/// Fills with one colour, blended over the target by its alpha.
+struct Solid(Rgba);
+
+impl Shader for Solid {
+    fn shade(&self, _frag: &Fragment, dst: [u8; 4]) -> Option<[u8; 4]> {
+        let c = self.0;
+        Some(BlendState::default().blend([c.r, c.g, c.b, c.a], dst))
+    }
 }
 
 fn decode_sheet(glyphs: &GlyphSheets, index: usize) -> Option<TextureImage> {
