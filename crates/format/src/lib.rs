@@ -16,6 +16,7 @@ pub mod layout;
 pub mod reader;
 pub mod section;
 pub mod text;
+pub mod texture;
 pub mod types;
 pub mod writer;
 
@@ -26,5 +27,6 @@ pub use layout::Layout;
 pub use reader::{Endian, Reader};
 pub use section::{RawSection, SectionFile, SectionRef, SectionWriter};
 pub use text::FixedName;
+pub use texture::{Texture, TextureFormat};
 pub use types::{Rgba, TexCoords, Vec2, Vec3};
 pub use writer::{Slot, Writer};
