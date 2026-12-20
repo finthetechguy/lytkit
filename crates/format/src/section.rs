@@ -38,6 +38,116 @@ impl RawSection {
     }
 }
 
+/// A section whose body is still inside the file, with a reader that reports file offsets.
+#[derive(Debug, Clone)]
+pub struct SectionRef<'a> {
+    /// The section magic.
+    pub magic: [u8; 4],
+    /// A reader over the body.
+    pub body: Reader<'a>,
+}
+
+impl<'a> SectionRef<'a> {
+    /// A reader at the start of the body.
+    pub fn reader(&self) -> Reader<'a> {
+        self.body.clone()
+    }
+
+    /// File offset of the section header.
+    pub fn offset(&self) -> usize {
+        self.body.base() - SECTION_HEADER_SIZE
+    }
+
+    /// The section as an owned raw section.
+    pub fn to_raw(&self) -> RawSection {
+        RawSection::new(self.magic, self.body.data().to_vec())
+    }
+}
+
+/// Reads the header of a file that starts with `magic`, and every section after it.
+pub fn read_sections(data: &[u8], magic: [u8; 4]) -> Result<(FileHeader, Vec<SectionRef<'_>>)> {
+    let mut r = Reader::new(data, Endian::Little);
+    let (header, file_size, count) = FileHeader::read(&mut r, magic)?;
+    if file_size as usize != data.len() {
+        return Err(r.invalid_at(0xc, "file size does not match the data"));
+    }
+    let count = r.check_count(usize::from(count), SECTION_HEADER_SIZE)?;
+    let mut sections = Vec::with_capacity(count);
+    for i in 0..count {
+        sections.push(read_section_ref(&mut r).context(("section", i))?);
+    }
+    if r.remaining() != 0 {
+        return Err(r.error(ErrorKind::Invalid("data after the last section")));
+    }
+    Ok((header, sections))
+}
+
+/// Reads one section header and moves past the body.
+pub fn read_section_ref<'a>(r: &mut Reader<'a>) -> Result<SectionRef<'a>> {
+    let start = r.pos();
+    let magic = r.array::<4>()?;
+    let size = r.u32_usize()?;
+    if size < SECTION_HEADER_SIZE {
+        return Err(r.invalid_at(start + 4, "section size is smaller than its header"));
+    }
+    let body = r
+        .sub(start + SECTION_HEADER_SIZE, size - SECTION_HEADER_SIZE)
+        .map_err(|_| {
+            r.error_at(
+                start,
+                ErrorKind::OutOfBounds {
+                    start: r.base() + start,
+                    len: size,
+                },
+            )
+        })?;
+    r.seek(start + size)?;
+    Ok(SectionRef { magic, body })
+}
+
+/// Writes sections and counts them.
+#[derive(Debug)]
+pub struct SectionWriter {
+    /// The output.
+    pub w: Writer,
+    /// Sections written so far.
+    pub count: usize,
+}
+
+impl SectionWriter {
+    /// Creates a section writer.
+    pub fn new(endian: Endian) -> Self {
+        SectionWriter {
+            w: Writer::new(endian),
+            count: 0,
+        }
+    }
+
+    /// Writes a section header, the body from `body`, and fills in the size.
+    pub fn section(
+        &mut self,
+        magic: [u8; 4],
+        body: impl FnOnce(&mut Writer) -> Result<()>,
+    ) -> Result<()> {
+        let start = self.w.pos();
+        self.w.bytes(&magic);
+        let size = self.w.reserve_u32();
+        body(&mut self.w)?;
+        let len = self.w.pos() - start;
+        self.w.patch_usize(size, len)?;
+        self.count += 1;
+        Ok(())
+    }
+
+    /// Writes a raw section.
+    pub fn raw(&mut self, s: &RawSection) -> Result<()> {
+        self.section(s.magic, |w| {
+            w.bytes(&s.body);
+            Ok(())
+        })
+    }
+}
+
 /// A file as its header and raw sections.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionFile {
@@ -61,19 +171,8 @@ impl SectionFile {
 
     /// Reads a file that starts with `magic`.
     pub fn read_magic(data: &[u8], magic: [u8; 4]) -> Result<SectionFile> {
-        let mut r = Reader::new(data, Endian::Little);
-        let (header, file_size, count) = FileHeader::read(&mut r, magic)?;
-        if file_size as usize != data.len() {
-            return Err(r.invalid_at(0xc, "file size does not match the data"));
-        }
-        let count = r.check_count(usize::from(count), SECTION_HEADER_SIZE)?;
-        let mut sections = Vec::with_capacity(count);
-        for i in 0..count {
-            sections.push(read_section(&mut r).context(("section", i))?);
-        }
-        if r.remaining() != 0 {
-            return Err(r.error(ErrorKind::Invalid("data after the last section")));
-        }
+        let (header, refs) = read_sections(data, magic)?;
+        let sections = refs.iter().map(SectionRef::to_raw).collect();
         Ok(SectionFile { header, sections })
     }
 
@@ -93,29 +192,6 @@ impl SectionFile {
     pub fn find(&self, magic: [u8; 4]) -> Option<&RawSection> {
         self.sections.iter().find(|s| s.magic == magic)
     }
-}
-
-/// Reads one section and moves past it.
-pub fn read_section(r: &mut Reader<'_>) -> Result<RawSection> {
-    let start = r.pos();
-    let magic = r.array::<4>()?;
-    let size = r.u32_usize()?;
-    if size < SECTION_HEADER_SIZE {
-        return Err(r.invalid_at(start + 4, "section size is smaller than its header"));
-    }
-    let body = r.bytes(size - SECTION_HEADER_SIZE).map_err(|_| {
-        r.error_at(
-            start,
-            ErrorKind::OutOfBounds {
-                start: r.base() + start,
-                len: size,
-            },
-        )
-    })?;
-    Ok(RawSection {
-        magic,
-        body: body.to_vec(),
-    })
 }
 
 /// Writes one section with its header.

@@ -3,6 +3,7 @@
 mod info;
 mod material;
 mod names;
+mod pane;
 
 pub use info::LayoutInfo;
 pub use material::{
@@ -10,6 +11,10 @@ pub use material::{
     TexMap, TexSrt, Wrap,
 };
 pub use names::NameList;
+pub use pane::{
+    CHILDREN_END, CHILDREN_START, MAX_DEPTH, PANE_HEADER_SIZE, Pane, PaneKind, PaneNode, Picture,
+    TextBox, Window, WindowContent, WindowFrame, is_pane,
+};
 
 use alloc::vec::Vec;
 

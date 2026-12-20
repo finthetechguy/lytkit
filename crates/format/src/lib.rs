@@ -21,7 +21,7 @@ pub mod writer;
 pub use common::{FileHeader, FileId, FileKind, Flavor, identify};
 pub use error::{Context, Error, ErrorKind, PathSeg, Result};
 pub use reader::{Endian, Reader};
-pub use section::{RawSection, SectionFile};
+pub use section::{RawSection, SectionFile, SectionRef, SectionWriter};
 pub use text::FixedName;
 pub use types::{Rgba, TexCoords, Vec2, Vec3};
 pub use writer::{Slot, Writer};
