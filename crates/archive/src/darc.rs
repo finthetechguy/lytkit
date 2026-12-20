@@ -3,11 +3,14 @@
 //! Entries are stored in pre-order. The first word of an entry is `is_dir << 24 | name_offset`. A
 //! directory then holds its parent's index and the index just past its last descendant. A file holds
 //! its data offset and size.
+//!
+//! Writing keeps the source layout: names in entry order, then the data in the order it had, each file
+//! aligned to 0x80 if it is a `.bclim` texture and to 0x20 otherwise.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::{Context, Endian, Error, Reader, Result, lz11};
+use crate::{Context, Endian, Error, Reader, Result, Writer, lz11};
 
 /// The four bytes at the start of a darc archive.
 pub const MAGIC: [u8; 4] = *b"darc";
@@ -236,6 +239,261 @@ impl Darc {
         }
         None
     }
+
+    /// Creates an empty little-endian archive.
+    pub fn new() -> Darc {
+        Darc {
+            endian: Endian::Little,
+            version: 0x0100_0000,
+            root: Dir::default(),
+        }
+    }
+
+    /// Writes the archive.
+    pub fn write(&self) -> Result<Vec<u8>> {
+        let mut entries = alloc::vec![Entry {
+            name: &self.root.name,
+            kind: EntryKind::Dir { parent: 0, end: 0 },
+        }];
+        flatten(&self.root, 0, &mut entries);
+        let count = entries.len();
+        if let EntryKind::Dir { end, .. } = &mut entries[0].kind {
+            *end = count;
+        }
+
+        let mut names = Writer::new(self.endian);
+        let mut name_offsets = Vec::with_capacity(count);
+        for e in &entries {
+            name_offsets.push(names.pos());
+            e.name.encode_utf16().for_each(|u| names.u16(u));
+            names.u16(0);
+        }
+        let names = names.into_inner();
+        let table_len = count * ENTRY_SIZE + names.len();
+        let table_end = HEADER_SIZE + table_len;
+
+        // Files keep the data order they had when read; new files go last, in table order.
+        let mut files: Vec<(usize, &File)> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match e.kind {
+                EntryKind::File(f) => Some((i, f)),
+                EntryKind::Dir { .. } => None,
+            })
+            .collect();
+        files.sort_by_key(|(i, f)| (f.order, *i));
+        let mut offsets = alloc::vec![0usize; count];
+        let mut pos = table_end;
+        for &(i, f) in &files {
+            pos = pos.next_multiple_of(data_align(&f.name));
+            offsets[i] = pos;
+            pos += f.data.len();
+        }
+        let data_offset = match files.first() {
+            Some(&(i, _)) => offsets[i],
+            None => table_end.next_multiple_of(0x20),
+        };
+
+        let mut w = Writer::new(self.endian);
+        w.bytes(&MAGIC);
+        w.u16(0xfeff);
+        w.u16(HEADER_SIZE as u16);
+        w.u32(self.version);
+        w.u32_usize(pos)?;
+        w.u32_usize(HEADER_SIZE)?;
+        w.u32_usize(table_len)?;
+        w.u32_usize(data_offset)?;
+        for (i, e) in entries.iter().enumerate() {
+            let name = name_offsets[i];
+            if name > 0xff_ffff {
+                return Err(Error::invalid("name table is too large", w.pos()));
+            }
+            let (kind, a, b) = match e.kind {
+                EntryKind::Dir { parent, end } => (1, parent, end),
+                EntryKind::File(f) => (0, offsets[i], f.data.len()),
+            };
+            w.u32((kind << 24) | name as u32);
+            w.u32_usize(a)?;
+            w.u32_usize(b)?;
+        }
+        w.bytes(&names);
+        for &(i, f) in &files {
+            w.pad_to(offsets[i])?;
+            w.bytes(&f.data);
+        }
+        Ok(w.into_inner())
+    }
+
+    /// Writes the archive, then LZ11 encodes it if asked.
+    pub fn write_container(&self, compression: Compression) -> Result<Vec<u8>> {
+        let raw = self.write()?;
+        match compression {
+            Compression::None => Ok(raw),
+            Compression::Lz11 => lz11::encode(&raw),
+        }
+    }
+
+    /// Adds a file, making any missing directories. Errors if the path is taken.
+    pub fn add(&mut self, path: &str, data: Vec<u8>) -> Result<()> {
+        let parts: Vec<&str> = split_path(path).collect();
+        let Some((name, dirs)) = parts.split_last() else {
+            return Err(Error::invalid("path has no file name", 0));
+        };
+        if self.file(path).is_some() {
+            return Err(Error::invalid("a file with this path exists", 0));
+        }
+        let mut dir = home_mut(&mut self.root);
+        for part in dirs {
+            let index = match dir.children.iter().position(|c| is_named_dir(c, part)) {
+                Some(index) => index,
+                None => {
+                    dir.children.push(Node::Dir(Dir {
+                        name: (*part).into(),
+                        children: Vec::new(),
+                    }));
+                    dir.children.len() - 1
+                }
+            };
+            dir = match &mut dir.children[index] {
+                Node::Dir(d) => d,
+                Node::File(_) => return Err(Error::invalid("path goes through a file", 0)),
+            };
+        }
+        dir.children.push(Node::File(File::new(*name, data)));
+        Ok(())
+    }
+
+    /// Replaces the contents of a file, keeping its place in the data order.
+    pub fn replace(&mut self, path: &str, data: Vec<u8>) -> Result<()> {
+        let file = self
+            .file_mut(path)
+            .ok_or_else(|| Error::invalid("no file with this path", 0))?;
+        file.data = data;
+        Ok(())
+    }
+
+    /// Renames a file inside its directory.
+    pub fn rename(&mut self, path: &str, new_name: &str) -> Result<()> {
+        if new_name.is_empty() || new_name.contains(['/', '\\']) || is_dot(new_name) {
+            return Err(Error::invalid("new name is not a plain file name", 0));
+        }
+        let mut target: Vec<&str> = split_path(path).collect();
+        target.pop();
+        target.push(new_name);
+        if self.file(&target.join("/")).is_some() {
+            return Err(Error::invalid("a file with the new name exists", 0));
+        }
+        let file = self
+            .file_mut(path)
+            .ok_or_else(|| Error::invalid("no file with this path", 0))?;
+        file.name = new_name.into();
+        Ok(())
+    }
+
+    /// Removes a file and returns it. Directories left empty are kept.
+    pub fn remove(&mut self, path: &str) -> Result<File> {
+        let parts: Vec<&str> = split_path(path).collect();
+        take_file(&mut self.root, &parts).ok_or_else(|| Error::invalid("no file with this path", 0))
+    }
+}
+
+impl Default for Darc {
+    fn default() -> Self {
+        Darc::new()
+    }
+}
+
+struct Entry<'a> {
+    name: &'a str,
+    kind: EntryKind<'a>,
+}
+
+enum EntryKind<'a> {
+    Dir { parent: usize, end: usize },
+    File(&'a File),
+}
+
+fn flatten<'a>(dir: &'a Dir, index: usize, out: &mut Vec<Entry<'a>>) {
+    for child in &dir.children {
+        match child {
+            Node::Dir(d) => {
+                let at = out.len();
+                out.push(Entry {
+                    name: &d.name,
+                    kind: EntryKind::Dir {
+                        parent: index,
+                        end: 0,
+                    },
+                });
+                flatten(d, at, out);
+                let len = out.len();
+                if let EntryKind::Dir { end, .. } = &mut out[at].kind {
+                    *end = len;
+                }
+            }
+            Node::File(f) => out.push(Entry {
+                name: &f.name,
+                kind: EntryKind::File(f),
+            }),
+        }
+    }
+}
+
+fn data_align(name: &str) -> usize {
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    if ext.eq_ignore_ascii_case("bclim") {
+        0x80
+    } else {
+        0x20
+    }
+}
+
+fn is_named_dir(node: &Node, name: &str) -> bool {
+    matches!(node, Node::Dir(d) if d.name == name)
+}
+
+// The directory that top-level paths live in: the root's `.` directory when it has one.
+fn home_mut(root: &mut Dir) -> &mut Dir {
+    let Some(index) = root
+        .children
+        .iter()
+        .position(|c| matches!(c, Node::Dir(d) if is_dot(&d.name)))
+    else {
+        return root;
+    };
+    match &mut root.children[index] {
+        Node::Dir(d) => home_mut(d),
+        Node::File(_) => unreachable!(),
+    }
+}
+
+fn take_file(dir: &mut Dir, parts: &[&str]) -> Option<File> {
+    let (first, rest) = parts.split_first()?;
+    for i in 0..dir.children.len() {
+        let hit = match &dir.children[i] {
+            Node::File(f) => rest.is_empty() && f.name == *first,
+            _ => false,
+        };
+        if hit {
+            return match dir.children.remove(i) {
+                Node::File(f) => Some(f),
+                Node::Dir(_) => None,
+            };
+        }
+        if let Node::Dir(d) = &mut dir.children[i] {
+            let found = if is_dot(&d.name) {
+                take_file(d, parts)
+            } else if !rest.is_empty() && d.name == *first {
+                take_file(d, rest)
+            } else {
+                None
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+    }
+    None
 }
 
 fn close_dirs(stack: &mut Vec<(Dir, usize)>, index: usize) {
@@ -435,6 +693,71 @@ mod tests {
         assert!(Darc::read(&patch(0x10, 0xffff_0000)).is_err());
         assert!(Darc::read(&good[..0x10]).is_err());
         assert!(Darc::read(b"darc\x00\x00").is_err());
+    }
+
+    #[test]
+    fn writes_the_same_bytes() {
+        let raw = sample();
+        let darc = Darc::read(&raw).unwrap();
+        assert_eq!(darc.write().unwrap(), raw);
+        let lz = darc.write_container(Compression::Lz11).unwrap();
+        assert_eq!(
+            Darc::read_container(&lz).unwrap(),
+            (darc, Compression::Lz11)
+        );
+    }
+
+    #[test]
+    fn big_endian_round_trip() {
+        let mut darc = Darc::read(&sample()).unwrap();
+        darc.endian = Endian::Big;
+        let bytes = darc.write().unwrap();
+        assert_eq!(&bytes[4..6], [0xfe, 0xff]);
+        let back = Darc::read(&bytes).unwrap();
+        assert_eq!(back.files().len(), 2);
+        assert_eq!(back.write().unwrap(), bytes);
+    }
+
+    #[test]
+    fn edits_round_trip() {
+        let mut darc = Darc::read(&sample()).unwrap();
+        darc.add("timg/t.bclim", vec![1; 5]).unwrap();
+        darc.add("c.bin", vec![2; 3]).unwrap();
+        assert!(darc.add("b.bin", vec![]).is_err());
+        assert!(darc.add("", vec![]).is_err());
+        darc.rename("blyt/a.bclyt", "z.bclyt").unwrap();
+        assert!(darc.rename("b.bin", "c.bin").is_err());
+        assert!(darc.rename("b.bin", "x/y").is_err());
+        darc.replace("b.bin", b"new".to_vec()).unwrap();
+        assert!(darc.replace("missing", vec![]).is_err());
+        assert_eq!(darc.remove("c.bin").unwrap().data, [2; 3]);
+        assert!(darc.remove("c.bin").is_err());
+
+        let bytes = darc.write().unwrap();
+        let back = Darc::read(&bytes).unwrap();
+        let paths: Vec<_> = back.files().into_iter().map(|(p, _)| p).collect();
+        assert_eq!(paths, ["blyt/z.bclyt", "b.bin", "timg/t.bclim"]);
+        assert_eq!(back.file("b.bin").unwrap().data, b"new");
+        // New files go inside the "." directory, after the old data, with textures on 0x80.
+        let at = |name: &str| {
+            let f = back.file(name).unwrap();
+            bytes
+                .windows(f.data.len())
+                .position(|w| w == f.data)
+                .unwrap()
+        };
+        assert_eq!(at("timg/t.bclim") % 0x80, 0);
+        assert!(at("timg/t.bclim") > at("b.bin"));
+        assert_eq!(back.write().unwrap(), bytes);
+    }
+
+    #[test]
+    fn empty_archive() {
+        let bytes = Darc::new().write().unwrap();
+        // Header, one root entry, one empty name; the data offset still points past the table.
+        assert_eq!(bytes.len(), HEADER_SIZE + ENTRY_SIZE + 2);
+        assert_eq!(&bytes[0x18..0x1c], 0x40u32.to_le_bytes());
+        assert_eq!(Darc::read(&bytes).unwrap(), Darc::new());
     }
 
     #[test]
