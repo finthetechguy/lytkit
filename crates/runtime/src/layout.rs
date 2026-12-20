@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 use lytkit_format::layout::{PaneKind, PaneNode};
 use lytkit_format::{Rgba, Vec2, Vec3};
 
+use crate::animation::player::Target;
+use crate::animation::{Animation, Binding};
 use crate::material::Material;
 use crate::math::Mtx34;
 use crate::{Error, Resources};
@@ -83,6 +85,7 @@ pub struct Pane {
     parent: Option<usize>,
     children: Vec<usize>,
     material: Option<usize>,
+    frame_materials: Vec<usize>,
     origin: u8,
     /// Shown or hidden. A hidden pane hides its children too.
     pub visible: bool,
@@ -122,6 +125,15 @@ impl Pane {
             PaneKind::Bounding { .. } => (PaneType::Bounding, None, [Rgba::WHITE; 4]),
             PaneKind::Part { .. } => (PaneType::Part, None, [Rgba::WHITE; 4]),
         };
+        let frame_materials = match &p.kind {
+            PaneKind::Window(w) => w
+                .frames
+                .iter()
+                .map(|f| usize::from(f.material))
+                .filter(|&m| m < materials)
+                .collect(),
+            _ => Vec::new(),
+        };
         Pane {
             name: p.name.to_str().to_string(),
             kind,
@@ -129,6 +141,7 @@ impl Pane {
             parent,
             children: Vec::new(),
             material: material.map(usize::from).filter(|&m| m < materials),
+            frame_materials,
             origin: p.origin,
             visible: p.visible(),
             influenced_alpha: p.influences_alpha(),
@@ -171,6 +184,11 @@ impl Pane {
     /// Index of the material: a picture's or text box's, or a window's content material.
     pub fn material(&self) -> Option<usize> {
         self.material
+    }
+
+    /// Indices of a window's frame materials, in file order. Empty for other panes.
+    pub fn frame_materials(&self) -> &[usize] {
+        &self.frame_materials
     }
 
     /// Where the origin sits across the width.
@@ -258,6 +276,7 @@ pub struct Layout {
     panes: Vec<Pane>,
     materials: Vec<Material>,
     textures: Vec<String>,
+    animations: Vec<Animation>,
     offset: Vec2,
 }
 
@@ -288,6 +307,7 @@ impl Layout {
             panes,
             materials,
             textures,
+            animations: Vec::new(),
             offset: Vec2::default(),
         }
     }
@@ -378,6 +398,89 @@ impl Layout {
                 self.textures.len() - 1
             }
         }
+    }
+
+    /// Loads `<name>.bclan` (the extension is optional) and binds it to this layout.
+    ///
+    /// Textures the animation names that `resources` cannot find are skipped when it plays. Returns the
+    /// animation's index in [`Layout::animations`].
+    pub fn create_animation(
+        &mut self,
+        resources: &Resources,
+        name: &str,
+        binding: &Binding,
+    ) -> Result<usize, Error> {
+        let base = strip_ext(name, ".bclan");
+        let file = resources.animation(&alloc::format!("{base}.bclan"))?;
+        self.bind_animation(file, base, binding, |t| resources.texture(t).is_ok())
+    }
+
+    /// Binds a parsed animation to this layout, taking every texture it names as present. Returns the
+    /// animation's index in [`Layout::animations`].
+    pub fn add_animation(
+        &mut self,
+        file: Arc<lytkit_format::Animation>,
+        name: &str,
+        binding: &Binding,
+    ) -> Result<usize, Error> {
+        self.bind_animation(file, name, binding, |_| true)
+    }
+
+    fn bind_animation(
+        &mut self,
+        file: Arc<lytkit_format::Animation>,
+        name: &str,
+        binding: &Binding,
+        exists: impl Fn(&str) -> bool,
+    ) -> Result<usize, Error> {
+        let names: Vec<String> = file.info().map(|i| i.textures.clone()).unwrap_or_default();
+        let textures = names
+            .iter()
+            .map(|t| {
+                let i = self.add_texture(t);
+                exists(t).then_some(i)
+            })
+            .collect();
+        let target = Target {
+            resource: &self.resource,
+            panes: &self.panes,
+            materials: &self.materials,
+        };
+        let anim = Animation::bind(file, name, binding, target, textures)?;
+        self.animations.push(anim);
+        Ok(self.animations.len() - 1)
+    }
+
+    /// The animations, in the order they were made.
+    pub fn animations(&self) -> &[Animation] {
+        &self.animations
+    }
+
+    /// The animations for changing, to play or stop them.
+    pub fn animations_mut(&mut self) -> &mut [Animation] {
+        &mut self.animations
+    }
+
+    /// Index of the first animation called `name`.
+    pub fn find_animation(&self, name: &str) -> Option<usize> {
+        self.animations.iter().position(|a| a.name() == name)
+    }
+
+    /// Removes an animation; the pose it applied stays. Later animations move down one index.
+    pub fn remove_animation(&mut self, index: usize) -> Option<Animation> {
+        (index < self.animations.len()).then(|| self.animations.remove(index))
+    }
+
+    /// Applies each animation at its current frame in the order they were made, so later ones win, then
+    /// moves it on by `frames`. Returns the indices of one-shot animations that ended in this update.
+    pub fn update(&mut self, frames: f32) -> Vec<usize> {
+        let mut finished = Vec::new();
+        for (i, anim) in self.animations.iter_mut().enumerate() {
+            if anim.update(frames, &mut self.panes, &mut self.materials) {
+                finished.push(i);
+            }
+        }
+        finished
     }
 
     /// Where the layout sits, in layout units with Y up, from the screen centre.

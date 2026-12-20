@@ -19,6 +19,7 @@ pub mod resources;
 use alloc::string::String;
 use core::fmt;
 
+pub use animation::{Animation, Binding, PlayMode};
 pub use layout::{Horizontal, Layout, Pane, PaneType, Vertical};
 pub use material::{Material, TexMtx};
 pub use math::Mtx34;
@@ -38,6 +39,8 @@ pub enum Error {
         /// What went wrong.
         error: lytkit_format::Error,
     },
+    /// An animation names groups but the layout has none of them, or a binding names a missing group.
+    NoGroup(String),
 }
 
 impl fmt::Display for Error {
@@ -46,6 +49,7 @@ impl fmt::Display for Error {
             Error::NotFound(name) => write!(f, "{name}: not found"),
             Error::Parse { name, error } if name.is_empty() => write!(f, "{error}"),
             Error::Parse { name, error } => write!(f, "{name}: {error}"),
+            Error::NoGroup(name) => write!(f, "{name}: no group to bind to"),
         }
     }
 }
