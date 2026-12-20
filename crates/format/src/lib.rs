@@ -9,10 +9,12 @@
 
 extern crate alloc;
 
+pub mod common;
 pub mod error;
 pub mod reader;
 pub mod writer;
 
+pub use common::{FileHeader, FileId, FileKind, Flavor, identify};
 pub use error::{Context, Error, ErrorKind, PathSeg, Result};
 pub use reader::{Endian, Reader};
 pub use writer::{Slot, Writer};

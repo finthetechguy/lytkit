@@ -3,7 +3,10 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+
+use lytkit_archive::{Darc, darc, lz11};
 
 /// Name of the environment variable that points at the corpus folder.
 pub const CORPUS_VAR: &str = "LYTKIT_CORPUS";
@@ -65,6 +68,104 @@ pub fn loose_textures(root: &Path) -> Vec<PathBuf> {
 /// Every loose `.bcfnt` font under `root`, sorted by path.
 pub fn loose_fonts(root: &Path) -> Vec<PathBuf> {
     files_with_ext(root, &["bcfnt"])
+}
+
+/// A corpus archive that holds a darc.
+#[derive(Debug)]
+pub struct CorpusArchive {
+    /// Path of the archive file.
+    pub path: PathBuf,
+    /// The archive file as stored on disk.
+    pub stored: Vec<u8>,
+    /// The darc bytes, after LZ11 decoding when the archive is compressed.
+    pub darc: Vec<u8>,
+    /// True if the archive is LZ11 data.
+    pub compressed: bool,
+}
+
+/// Every archive under `root` that holds a darc, raw or inside LZ11 data, sorted by path.
+pub fn darc_archives(root: &Path) -> Vec<CorpusArchive> {
+    let mut out = Vec::new();
+    for path in archives(root) {
+        let stored = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let compressed = lz11::is_lz11(&stored);
+        let darc = if compressed {
+            match lz11::decode(&stored) {
+                Ok(raw) => raw,
+                Err(_) => continue,
+            }
+        } else {
+            stored.clone()
+        };
+        if darc::is_darc(&darc) {
+            out.push(CorpusArchive {
+                path,
+                stored,
+                darc,
+                compressed,
+            });
+        }
+    }
+    out
+}
+
+/// A file from the corpus, loose or inside an archive.
+#[derive(Debug)]
+pub struct CorpusFile {
+    /// Where the file came from, like `home/hud_LZ.bin:blyt/HudMenu_00.bclyt`.
+    pub label: String,
+    /// The file contents.
+    pub data: Vec<u8>,
+}
+
+/// Every file named with one of `exts`, loose under `root` or inside a darc archive, sorted by label.
+///
+/// Loose `.gz` files are unpacked, and their extension is the one before `.gz`.
+pub fn corpus_files(root: &Path, exts: &[&str]) -> Vec<CorpusFile> {
+    let wanted = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        let name = name.strip_suffix(".gz").unwrap_or(&name);
+        exts.iter()
+            .any(|e| name.ends_with(&format!(".{}", e.to_ascii_lowercase())))
+    };
+    let rel = |path: &Path| {
+        path.strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    let mut out = Vec::new();
+    let loose = files_matching(root, |p| {
+        p.file_name().and_then(|n| n.to_str()).is_some_and(wanted)
+    });
+    for path in loose {
+        let mut data = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        if data.starts_with(&[0x1f, 0x8b]) {
+            let mut raw = Vec::new();
+            flate2::read::GzDecoder::new(&data[..])
+                .read_to_end(&mut raw)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            data = raw;
+        }
+        out.push(CorpusFile {
+            label: rel(&path),
+            data,
+        });
+    }
+    for archive in darc_archives(root) {
+        let darc =
+            Darc::read(&archive.darc).unwrap_or_else(|e| panic!("{}: {e}", archive.path.display()));
+        for (name, file) in darc.files() {
+            if wanted(&name) {
+                out.push(CorpusFile {
+                    label: format!("{}:{name}", rel(&archive.path)),
+                    data: file.data.clone(),
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.label.cmp(&b.label));
+    out
 }
 
 /// Every file under `root` with one of `exts`, ignoring case and hidden folders, sorted by path.

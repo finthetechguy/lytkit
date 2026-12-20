@@ -10,6 +10,8 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+flate2 = "1"
+lytkit-archive.workspace = true
 
 [lints]
 workspace = true
