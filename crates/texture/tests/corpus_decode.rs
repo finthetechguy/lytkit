@@ -1,4 +1,4 @@
-//! Every texture in the corpus that is not ETC1 decodes.
+//! Every texture in the corpus decodes.
 
 use lytkit_format::{Texture, TextureFormat};
 use lytkit_testkit::{corpus_files, require_corpus};
@@ -10,10 +10,11 @@ fn corpus_decode() {
     let files = corpus_files(&dir, &["bclim"]);
     assert!(!files.is_empty());
     let mut decoded = 0;
+    let mut etc = 0;
     for file in &files {
         let tex = Texture::read(&file.data).unwrap_or_else(|e| panic!("{}: {e}", file.label));
         if matches!(tex.format, TextureFormat::Etc1 | TextureFormat::Etc1A4) {
-            continue;
+            etc += 1;
         }
         let image = decode_texture(&tex).unwrap_or_else(|e| panic!("{}: {e}", file.label));
         assert_eq!(
@@ -22,5 +23,5 @@ fn corpus_decode() {
         );
         decoded += 1;
     }
-    println!("{decoded} of {} textures decoded", files.len());
+    println!("{decoded} textures decoded, {etc} of them ETC1");
 }

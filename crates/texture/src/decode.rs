@@ -77,10 +77,11 @@ pub fn decode(
             have: data.len(),
         });
     }
-    if matches!(format, TextureFormat::Etc1 | TextureFormat::Etc1A4) {
-        return Err(Error::Format(format));
-    }
     let mut image = Image::new(width, height);
+    if matches!(format, TextureFormat::Etc1 | TextureFormat::Etc1A4) {
+        crate::etc1::decode_into(data, pw, ph, format == TextureFormat::Etc1A4, &mut image);
+        return Ok(image);
+    }
     let bits = bits_per_pixel(format)?;
     walk(pw, ph, |stored, x, y| {
         if x < width && y < height {
