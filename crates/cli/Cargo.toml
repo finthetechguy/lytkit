@@ -1,0 +1,18 @@
+[package]
+name = "lytkit-cli"
+description = "Command line tool for layout files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "lytkit"
+path = "src/main.rs"

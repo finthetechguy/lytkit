@@ -1,0 +1,14 @@
+[package]
+name = "lytkit-format"
+description = "Read and write layout, animation, texture and font files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

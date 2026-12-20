@@ -1,0 +1,14 @@
+[package]
+name = "lytkit-runtime"
+description = "Play layouts: pane state, animation, text and input"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
