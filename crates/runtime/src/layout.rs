@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use lytkit_format::layout::{PaneKind, PaneNode};
 use lytkit_format::{Rgba, Vec2, Vec3};
 
+use crate::material::Material;
 use crate::math::Mtx34;
 use crate::{Error, Resources};
 
@@ -255,6 +256,8 @@ pub struct Layout {
     resource: Arc<lytkit_format::Layout>,
     name: String,
     panes: Vec<Pane>,
+    materials: Vec<Material>,
+    textures: Vec<String>,
     offset: Vec2,
 }
 
@@ -268,15 +271,23 @@ impl Layout {
 
     /// An instance of a parsed layout.
     pub fn new(resource: Arc<lytkit_format::Layout>, name: &str) -> Layout {
-        let materials = resource.materials().len();
+        let textures: Vec<String> = resource.textures().to_vec();
+        let materials: Vec<Material> = resource
+            .materials()
+            .iter()
+            .enumerate()
+            .map(|(i, m)| Material::new(m, i, textures.len()))
+            .collect();
         let mut panes = Vec::new();
         if let Some(root) = resource.root_pane() {
-            add_panes(root, None, materials, &mut panes);
+            add_panes(root, None, materials.len(), &mut panes);
         }
         Layout {
             resource,
             name: name.to_string(),
             panes,
+            materials,
+            textures,
             offset: Vec2::default(),
         }
     }
@@ -326,6 +337,47 @@ impl Layout {
     /// The first pane called `name`, for changing.
     pub fn find_pane_mut(&mut self, name: &str) -> Option<&mut Pane> {
         self.panes.iter_mut().find(|p| p.name == name)
+    }
+
+    /// Every material, in file order.
+    pub fn materials(&self) -> &[Material] {
+        &self.materials
+    }
+
+    /// Every material for changing.
+    pub fn materials_mut(&mut self) -> &mut [Material] {
+        &mut self.materials
+    }
+
+    /// The first material called `name`.
+    pub fn find_material(&self, name: &str) -> Option<&Material> {
+        self.materials.iter().find(|m| m.name() == name)
+    }
+
+    /// The first material called `name`, for changing.
+    pub fn find_material_mut(&mut self, name: &str) -> Option<&mut Material> {
+        self.materials.iter_mut().find(|m| m.name() == name)
+    }
+
+    /// The material of a pane: a picture's or text box's, or a window's content material.
+    pub fn pane_material(&self, pane: usize) -> Option<&Material> {
+        self.materials.get(self.panes.get(pane)?.material?)
+    }
+
+    /// Texture names that materials point at: the file's list, then any added later.
+    pub fn textures(&self) -> &[String] {
+        &self.textures
+    }
+
+    /// Index of a texture in [`Layout::textures`], adding the name if it is not there yet.
+    pub fn add_texture(&mut self, name: &str) -> usize {
+        match self.textures.iter().position(|t| t == name) {
+            Some(i) => i,
+            None => {
+                self.textures.push(name.to_string());
+                self.textures.len() - 1
+            }
+        }
     }
 
     /// Where the layout sits, in layout units with Y up, from the screen centre.
@@ -538,6 +590,23 @@ mod tests {
             .transform_2d(Vec2::new(pane.top_left().x + 1.0, pane.top_left().y - 1.0));
         assert!(pane.hit_test(centre));
         assert!(!pane.hit_test(Vec2::new(centre.x + 1000.0, centre.y)));
+    }
+
+    #[test]
+    fn materials_and_textures() {
+        let mut lyt = layout();
+        assert_eq!(lyt.materials().len(), lyt.resource().materials().len());
+        let pic = lyt.pane_index("P_Picture").unwrap();
+        let name = lyt.pane_material(pic).unwrap().name().to_string();
+        assert_eq!(lyt.find_material(&name).unwrap().index(), 1);
+        assert_eq!(lyt.textures(), ["texture_09.bclim", "texture_00.bclim"]);
+        assert_eq!(lyt.add_texture("texture_00.bclim"), 1);
+        assert_eq!(lyt.add_texture("extra.bclim"), 2);
+        let mat = lyt.find_material_mut(&name).unwrap();
+        mat.textures[0] = Some(2);
+        mat.white = Rgba::new(1, 2, 3, 4);
+        assert_eq!(lyt.materials()[1].white, Rgba::new(1, 2, 3, 4));
+        assert_ne!(lyt.resource().materials()[1].white, Rgba::new(1, 2, 3, 4));
     }
 
     #[test]
