@@ -15,6 +15,7 @@ pub mod raster;
 pub mod target;
 pub mod tev;
 pub mod texture;
+mod window;
 
 pub use blend::BlendState;
 pub use draw::{MaterialShader, Renderer};

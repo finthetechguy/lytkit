@@ -152,8 +152,12 @@ impl Draw<'_, '_> {
         if !pane.visible {
             return;
         }
-        if pane.global_alpha() > 0.0 && pane.kind() == PaneType::Picture {
-            self.picture(pane);
+        if pane.global_alpha() > 0.0 {
+            match pane.kind() {
+                PaneType::Picture => self.picture(pane),
+                PaneType::Window => self.window(pane),
+                _ => {}
+            }
         }
         for &child in pane.children() {
             self.pane(child);
@@ -205,10 +209,42 @@ impl Draw<'_, '_> {
         );
         self.quad(material, &quad);
     }
+
+    fn window(&mut self, pane: &Pane) {
+        let Some(lytkit_format::layout::PaneKind::Window(win)) =
+            self.files.get(pane.index()).map(|p| &p.kind)
+        else {
+            return;
+        };
+        let layout = self.layout;
+        let renderer = &mut *self.renderer;
+        let mut frame_size = |material: usize| -> Vec2 {
+            layout
+                .materials()
+                .get(material)
+                .and_then(|m| m.textures[0])
+                .and_then(|t| layout.textures().get(t))
+                .and_then(|name| renderer.texture(name))
+                .map_or(Vec2::default(), |t| {
+                    Vec2::new(t.width() as f32, t.height() as f32)
+                })
+        };
+        let pieces = crate::window::pieces(
+            win,
+            pane.top_left(),
+            pane.size,
+            pane.vertex_colors(),
+            &mut frame_size,
+        );
+        for piece in pieces {
+            let quad = rect_quad(self.target, pane, piece.rect, piece.colors, piece.uv);
+            self.quad(piece.material, &quad);
+        }
+    }
 }
 
 /// Texture coordinates that cover the texture once.
-const UNIT_COORDS: TexCoords = TexCoords {
+pub(crate) const UNIT_COORDS: TexCoords = TexCoords {
     top_left: Vec2::new(0.0, 0.0),
     top_right: Vec2::new(1.0, 0.0),
     bottom_left: Vec2::new(0.0, 1.0),
@@ -216,12 +252,12 @@ const UNIT_COORDS: TexCoords = TexCoords {
 };
 
 /// A rectangle in a pane's space with Y up, given by its top left corner and size.
-#[derive(Debug, Clone, Copy)]
-struct Rect {
-    left: f32,
-    top: f32,
-    width: f32,
-    height: f32,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Rect {
+    pub(crate) left: f32,
+    pub(crate) top: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
 }
 
 /// The screen quad of a rectangle in a pane's space. Colours and texture coordinates are given for
