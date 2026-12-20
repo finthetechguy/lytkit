@@ -1,16 +1,25 @@
 //! Developer tasks, run with `cargo xtask <task>`.
 
+#![forbid(unsafe_code)]
+
+mod assets;
+
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
-        None | Some("help") => {
-            println!("usage: cargo xtask <task>");
-            ExitCode::SUCCESS
-        }
-        Some(task) => {
-            eprintln!("unknown task `{task}`");
+        Some("check-assets") => assets::run(&workspace_root()),
+        _ => {
+            eprintln!("usage: cargo xtask <task>\n\ntasks:\n  check-assets");
             ExitCode::FAILURE
         }
     }
+}
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask lives inside the workspace")
+        .to_path_buf()
 }

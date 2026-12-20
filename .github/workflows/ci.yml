@@ -25,6 +25,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - if: runner.os == 'Linux'
+        run: cargo xtask check-assets
 
   no-std:
     name: no_std build
