@@ -10,6 +10,7 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+pub mod animation;
 pub mod layout;
 pub mod material;
 pub mod math;
