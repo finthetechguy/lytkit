@@ -247,6 +247,11 @@ version = "0.0.0"
 [[package]]
 name = "lytkit-runtime"
 version = "0.0.0"
+dependencies = [
+ "lytkit-archive",
+ "lytkit-format",
+ "lytkit-testkit",
+]
 
 [[package]]
 name = "lytkit-testkit"
@@ -260,6 +265,10 @@ dependencies = [
 [[package]]
 name = "lytkit-texture"
 version = "0.0.0"
+dependencies = [
+ "lytkit-format",
+ "lytkit-testkit",
+]
 
 [[package]]
 name = "memchr"

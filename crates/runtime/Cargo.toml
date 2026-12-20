@@ -8,7 +8,17 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[features]
+default = ["std"]
+# Reading loose files from a folder.
+std = []
+
 [dependencies]
+lytkit-archive.workspace = true
+lytkit-format.workspace = true
+
+[dev-dependencies]
+lytkit-testkit.workspace = true
 
 [lints]
 workspace = true
