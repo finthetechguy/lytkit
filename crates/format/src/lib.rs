@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+pub mod animation;
 pub mod common;
 pub mod error;
 pub mod layout;
@@ -18,6 +19,7 @@ pub mod text;
 pub mod types;
 pub mod writer;
 
+pub use animation::Animation;
 pub use common::{FileHeader, FileId, FileKind, Flavor, identify};
 pub use error::{Context, Error, ErrorKind, PathSeg, Result};
 pub use layout::Layout;
