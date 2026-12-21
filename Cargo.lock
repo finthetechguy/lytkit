@@ -380,6 +380,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "lytkit-archive",
+ "lytkit-convert",
  "lytkit-format",
  "lytkit-render",
  "lytkit-runtime",

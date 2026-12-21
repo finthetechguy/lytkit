@@ -3,8 +3,10 @@
 #![forbid(unsafe_code)]
 
 mod archive;
+mod edit;
 mod info;
 mod render;
+mod textures;
 mod tree;
 
 use std::fs;
@@ -111,6 +113,56 @@ enum Cmd {
         #[arg(long)]
         console_rounding: bool,
     },
+    /// List, decode and encode BCLIM textures.
+    Textures {
+        #[command(subcommand)]
+        command: textures::TexturesCmd,
+    },
+    /// Replace one or more textures inside an archive with PNG images.
+    Retexture {
+        /// The `.arc` or `*_LZ.bin` archive.
+        archive: PathBuf,
+        /// Replacements as `NAME=file.png`.
+        replacements: Vec<String>,
+        /// Optional output format override.
+        #[arg(long)]
+        format: Option<String>,
+        /// Output archive path; overwrites the input when omitted.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// Set a material's white and/or black colour inside an archive.
+    Recolor {
+        /// The `.arc` or `*_LZ.bin` archive.
+        archive: PathBuf,
+        /// Name of the layout, with or without `.bclyt`.
+        layout: String,
+        /// Name of the material.
+        material: String,
+        /// White colour as `#RRGGBB`, `#RRGGBBAA`, or `R,G,B[,A]`.
+        #[arg(long)]
+        white: Option<String>,
+        /// Black colour as `#RRGGBB`, `#RRGGBBAA`, or `R,G,B[,A]`.
+        #[arg(long)]
+        black: Option<String>,
+        /// Output archive path; overwrites the input when omitted.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// Set a text box pane's string inside an archive.
+    SetText {
+        /// The `.arc` or `*_LZ.bin` archive.
+        archive: PathBuf,
+        /// Name of the layout, with or without `.bclyt`.
+        layout: String,
+        /// Name of the text box pane.
+        pane: String,
+        /// New text string.
+        text: String,
+        /// Output archive path; overwrites the input when omitted.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -149,6 +201,35 @@ fn main() -> ExitCode {
             bounds,
             console_rounding,
         }),
+        Cmd::Textures { command } => textures::run(command),
+        Cmd::Retexture {
+            archive,
+            replacements,
+            format,
+            out,
+        } => edit::retexture(&archive, &replacements, format.as_deref(), out.as_deref()),
+        Cmd::Recolor {
+            archive,
+            layout,
+            material,
+            white,
+            black,
+            out,
+        } => edit::recolor(
+            &archive,
+            &layout,
+            &material,
+            white.as_deref(),
+            black.as_deref(),
+            out.as_deref(),
+        ),
+        Cmd::SetText {
+            archive,
+            layout,
+            pane,
+            text,
+            out,
+        } => edit::set_text(&archive, &layout, &pane, &text, out.as_deref()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

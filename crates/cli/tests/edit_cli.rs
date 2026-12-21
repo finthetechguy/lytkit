@@ -1,0 +1,174 @@
+//! Tests for `textures`, `retexture`, `recolor` and `set-text`.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use lytkit_archive::{Darc, lz11};
+use lytkit_format::{Layout, Rgba, Texture, TextureFormat};
+use lytkit_testkit::fixtures;
+
+fn fixture_dir(test: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("edit_cli")
+        .join(test);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    for (name, data) in fixtures::all() {
+        fs::write(dir.join(name), data).unwrap();
+    }
+    dir
+}
+
+fn run(args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_lytkit"))
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+fn path(dir: &std::path::Path, name: &str) -> String {
+    dir.join(name).to_str().unwrap().to_string()
+}
+
+fn load_archive(file: &std::path::Path) -> (Darc, bool) {
+    let raw = fs::read(file).unwrap();
+    if lz11::is_lz11(&raw) {
+        let dec = lz11::decode(&raw).unwrap();
+        (Darc::read(&dec).unwrap(), true)
+    } else {
+        (Darc::read(&raw).unwrap(), false)
+    }
+}
+
+#[test]
+fn textures_list_decode_encode() {
+    let dir = fixture_dir("textures");
+    let (ok, out, err) = run(&["textures", "list", &path(&dir, "archive_LZ.bin")]);
+    assert!(ok, "{err}");
+    assert_eq!(out.lines().count(), 14, "{out}");
+    assert!(out.contains("timg/texture_09.bclim"));
+
+    let png_path = dir.join("tex09.png");
+    let (ok, _, err) = run(&[
+        "textures",
+        "decode",
+        &path(&dir, "texture_09.bclim"),
+        "--out",
+        png_path.to_str().unwrap(),
+    ]);
+    assert!(ok, "{err}");
+    assert!(png_path.exists());
+
+    let reencoded = dir.join("tex09_re.bclim");
+    let (ok, _, err) = run(&[
+        "textures",
+        "encode",
+        png_path.to_str().unwrap(),
+        "--format",
+        "rgba8",
+        "--out",
+        reencoded.to_str().unwrap(),
+    ]);
+    assert!(ok, "{err}");
+    let orig = Texture::read(&fs::read(dir.join("texture_09.bclim")).unwrap()).unwrap();
+    let back = Texture::read(&fs::read(&reencoded).unwrap()).unwrap();
+    assert_eq!(back.format, TextureFormat::Rgba8);
+    assert_eq!(back.width, orig.width);
+    assert_eq!(back.height, orig.height);
+
+    let decoded_dir = dir.join("decoded_all");
+    let (ok, _, err) = run(&[
+        "textures",
+        "decode",
+        &path(&dir, "archive_LZ.bin"),
+        "--out",
+        decoded_dir.to_str().unwrap(),
+    ]);
+    assert!(ok, "{err}");
+    assert_eq!(fs::read_dir(&decoded_dir).unwrap().count(), 14);
+}
+
+#[test]
+fn retexture_replaces_entry_and_preserves_lz11() {
+    let dir = fixture_dir("retexture");
+    let png_path = dir.join("tex09.png");
+    let (ok, _, err) = run(&[
+        "textures",
+        "decode",
+        &path(&dir, "texture_09.bclim"),
+        "--out",
+        png_path.to_str().unwrap(),
+    ]);
+    assert!(ok, "{err}");
+
+    let out_arc = dir.join("out_LZ.bin");
+    let spec = format!("texture_09={}", png_path.to_str().unwrap());
+    let (ok, _, err) = run(&[
+        "retexture",
+        &path(&dir, "archive_LZ.bin"),
+        &spec,
+        "--out",
+        out_arc.to_str().unwrap(),
+    ]);
+    assert!(ok, "{err}");
+
+    let (darc, compressed) = load_archive(&out_arc);
+    assert!(compressed, "output should remain LZ11 compressed");
+    let tex = Texture::read(&darc.file("timg/texture_09.bclim").unwrap().data).unwrap();
+    assert_eq!(tex.format, TextureFormat::Rgba8);
+}
+
+#[test]
+fn recolor_updates_material_colors() {
+    let dir = fixture_dir("recolor");
+    let mat_name = fixtures::layout().materials()[0].name.to_str().into_owned();
+    let out_arc = dir.join("out.arc");
+    let (ok, _, err) = run(&[
+        "recolor",
+        &path(&dir, "archive.arc"),
+        "layout",
+        &mat_name,
+        "--white",
+        "#11223344",
+        "--black",
+        "5,6,7",
+        "--out",
+        out_arc.to_str().unwrap(),
+    ]);
+    assert!(ok, "{err}");
+
+    let (darc, compressed) = load_archive(&out_arc);
+    assert!(!compressed);
+    let lyt = Layout::read(&darc.file("blyt/layout.bclyt").unwrap().data).unwrap();
+    let m = lyt.material(&mat_name).unwrap();
+    assert_eq!(m.white, Rgba::new(0x11, 0x22, 0x33, 0x44));
+    assert_eq!(m.black, Rgba::new(5, 6, 7, 255));
+}
+
+#[test]
+fn set_text_updates_pane_and_preserves_lz11() {
+    let dir = fixture_dir("set_text");
+    let out_arc = dir.join("out_LZ.bin");
+    let (ok, _, err) = run(&[
+        "set-text",
+        &path(&dir, "archive_LZ.bin"),
+        "layout",
+        "T_Text",
+        "Updated text!",
+        "--out",
+        out_arc.to_str().unwrap(),
+    ]);
+    assert!(ok, "{err}");
+
+    let (darc, compressed) = load_archive(&out_arc);
+    assert!(compressed, "output should remain LZ11 compressed");
+    let lyt = Layout::read(&darc.file("blyt/layout.bclyt").unwrap().data).unwrap();
+    let tb = lyt.pane("T_Text").unwrap().pane.as_text().unwrap();
+    assert_eq!(tb.text_string(), "Updated text!");
+}
