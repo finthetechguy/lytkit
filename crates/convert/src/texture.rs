@@ -51,9 +51,10 @@ pub fn decode_png(data: &[u8]) -> Result<Image, Error> {
     let mut decoder = Decoder::new(Cursor::new(data));
     decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
     let mut reader = decoder.read_info()?;
-    let buf_len = reader
-        .output_buffer_size()
-        .ok_or(Error::InvalidSize { width: 0, height: 0 })?;
+    let buf_len = reader.output_buffer_size().ok_or(Error::InvalidSize {
+        width: 0,
+        height: 0,
+    })?;
     let mut buf = vec![0; buf_len];
     let info = reader.next_frame(&mut buf)?;
     if info.bit_depth != BitDepth::Eight {
@@ -181,8 +182,8 @@ fn default_header() -> FileHeader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lytkit_texture::decode;
     use TextureFormat::*;
+    use lytkit_texture::decode;
 
     const NON_ETC_FORMATS: [TextureFormat; 12] = [
         Rgba8, Rgb8, Rgba5551, Rgb565, Rgba4, La8, HiLo8, L8, A8, La4, L4, A4,

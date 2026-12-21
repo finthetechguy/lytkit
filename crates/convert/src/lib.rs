@@ -3,10 +3,13 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+pub mod common;
+pub mod layout;
 pub mod texture;
 
 use std::fmt;
 
+pub use layout::{bclyt_to_toml, layout_from_toml, layout_to_toml, toml_to_bclyt};
 pub use texture::{
     bclim_to_png, decode_png, encode_png, png_to_bclim, png_to_texture, replace_bclim,
     replace_texture, texture_to_png,
@@ -23,6 +26,12 @@ pub enum Error {
     PngDecode(png::DecodingError),
     /// A PNG encoding error.
     PngEncode(png::EncodingError),
+    /// A TOML serialization error.
+    TomlEncode(toml::ser::Error),
+    /// A TOML parsing error.
+    TomlDecode(toml::de::Error),
+    /// A TOML value could not be converted back into a binary structure.
+    InvalidToml(String),
     /// Image dimensions do not fit in a texture header.
     InvalidSize {
         /// Width in pixels.
@@ -53,6 +62,9 @@ impl fmt::Display for Error {
             Error::Texture(e) => write!(f, "{e}"),
             Error::PngDecode(e) => write!(f, "PNG decode failed: {e}"),
             Error::PngEncode(e) => write!(f, "PNG encode failed: {e}"),
+            Error::TomlEncode(e) => write!(f, "TOML encode failed: {e}"),
+            Error::TomlDecode(e) => write!(f, "TOML decode failed: {e}"),
+            Error::InvalidToml(msg) => write!(f, "invalid TOML: {msg}"),
             Error::InvalidSize { width, height } => {
                 write!(f, "image size {width}x{height} does not fit in u16")
             }
@@ -77,6 +89,8 @@ impl std::error::Error for Error {
             Error::Texture(e) => Some(e),
             Error::PngDecode(e) => Some(e),
             Error::PngEncode(e) => Some(e),
+            Error::TomlEncode(e) => Some(e),
+            Error::TomlDecode(e) => Some(e),
             _ => None,
         }
     }
@@ -103,5 +117,17 @@ impl From<png::DecodingError> for Error {
 impl From<png::EncodingError> for Error {
     fn from(e: png::EncodingError) -> Self {
         Error::PngEncode(e)
+    }
+}
+
+impl From<toml::ser::Error> for Error {
+    fn from(e: toml::ser::Error) -> Self {
+        Error::TomlEncode(e)
+    }
+}
+
+impl From<toml::de::Error> for Error {
+    fn from(e: toml::de::Error) -> Self {
+        Error::TomlDecode(e)
     }
 }

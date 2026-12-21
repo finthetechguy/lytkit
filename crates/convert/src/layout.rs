@@ -1,0 +1,1380 @@
+//! Lossless conversion between [`Layout`] files and TOML.
+
+use std::collections::HashMap;
+
+use lytkit_format::Layout;
+use lytkit_format::layout::{
+    AlphaCompare, BlendMode, Block, Filter, Group, GroupNode, LayoutInfo, Material, Materials,
+    NameList, Pane, PaneKind, PaneNode, Picture, TevCombiner, TevStage, TexCoordGen, TexMap,
+    TexSrt, TextBox, UserData, UserDataEntry, UserDataValue, Window, WindowContent, WindowFrame,
+    Wrap,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::Error;
+use crate::common::{
+    Float32, HeaderDoc, NameDoc, RawSectionDoc, TexCoordsDoc, arr_to_rgba, arr_to_vec2,
+    arr_to_vec3, hex_bytes, hex_u32, is_false, is_zero_bytes, is_zero_u8, is_zero_u16, is_zero_u32,
+    rgba_to_arr, vec2_to_arr, vec3_to_arr,
+};
+
+/// Converts a binary layout (`CLYT`) into lossless TOML text.
+pub fn bclyt_to_toml(data: &[u8]) -> Result<String, Error> {
+    let layout = Layout::read(data)?;
+    layout_to_toml(&layout)
+}
+
+/// Converts lossless TOML text into a binary layout (`CLYT`).
+pub fn toml_to_bclyt(text: &str) -> Result<Vec<u8>, Error> {
+    let layout = layout_from_toml(text)?;
+    Ok(layout.write()?)
+}
+
+/// Converts a [`Layout`] into lossless TOML text.
+pub fn layout_to_toml(layout: &Layout) -> Result<String, Error> {
+    let doc = LayoutDoc::from_layout(layout);
+    Ok(toml::to_string_pretty(&doc)?)
+}
+
+/// Parses lossless TOML text into a [`Layout`].
+pub fn layout_from_toml(text: &str) -> Result<Layout, Error> {
+    let doc: LayoutDoc = toml::from_str(text)?;
+    doc.to_layout()
+}
+
+/// Lookup tables for writing unique names instead of raw indices.
+struct NameMaps {
+    textures: Vec<String>,
+    texture_counts: HashMap<String, usize>,
+    fonts: Vec<String>,
+    font_counts: HashMap<String, usize>,
+    materials: Vec<Option<String>>,
+    material_counts: HashMap<String, usize>,
+}
+
+impl NameMaps {
+    fn from_layout(layout: &Layout) -> Self {
+        let textures = layout.textures().to_vec();
+        let mut texture_counts = HashMap::new();
+        for name in &textures {
+            *texture_counts.entry(name.clone()).or_insert(0) += 1;
+        }
+        let fonts = layout.fonts().to_vec();
+        let mut font_counts = HashMap::new();
+        for name in &fonts {
+            *font_counts.entry(name.clone()).or_insert(0) += 1;
+        }
+        let mut materials = Vec::new();
+        let mut material_counts = HashMap::new();
+        for m in layout.materials() {
+            let name = NameDoc::from_fixed(&m.name).as_text().map(str::to_owned);
+            if let Some(ref s) = name {
+                *material_counts.entry(s.clone()).or_insert(0) += 1;
+            }
+            materials.push(name);
+        }
+        NameMaps {
+            textures,
+            texture_counts,
+            fonts,
+            font_counts,
+            materials,
+            material_counts,
+        }
+    }
+
+    fn texture_ref(&self, index: u16) -> NameRef {
+        if let Some(name) = self.textures.get(usize::from(index)) {
+            if self.texture_counts.get(name) == Some(&1) {
+                return NameRef::Name(name.clone());
+            }
+        }
+        NameRef::Index(index)
+    }
+
+    fn font_ref(&self, index: u16) -> NameRef {
+        if let Some(name) = self.fonts.get(usize::from(index)) {
+            if self.font_counts.get(name) == Some(&1) {
+                return NameRef::Name(name.clone());
+            }
+        }
+        NameRef::Index(index)
+    }
+
+    fn material_ref(&self, index: u16) -> NameRef {
+        if let Some(Some(name)) = self.materials.get(usize::from(index)) {
+            if self.material_counts.get(name) == Some(&1) {
+                return NameRef::Name(name.clone());
+            }
+        }
+        NameRef::Index(index)
+    }
+}
+
+/// Resolves name references back to table indices.
+struct IndexMaps {
+    textures: HashMap<String, u16>,
+    fonts: HashMap<String, u16>,
+    materials: HashMap<String, u16>,
+}
+
+impl IndexMaps {
+    fn from_doc(doc: &LayoutDoc) -> Self {
+        let mut textures = HashMap::new();
+        if let Some(ref txl) = doc.textures {
+            for (i, name) in txl.names.iter().enumerate() {
+                if let Ok(idx) = u16::try_from(i) {
+                    textures.entry(name.clone()).or_insert(idx);
+                }
+            }
+        }
+        let mut fonts = HashMap::new();
+        if let Some(ref fnl) = doc.fonts {
+            for (i, name) in fnl.names.iter().enumerate() {
+                if let Ok(idx) = u16::try_from(i) {
+                    fonts.entry(name.clone()).or_insert(idx);
+                }
+            }
+        }
+        let mut materials = HashMap::new();
+        if let Some(ref mats) = doc.materials {
+            for (i, m) in mats.iter().enumerate() {
+                if let (Some(name), Ok(idx)) = (m.name.as_text(), u16::try_from(i)) {
+                    materials.entry(name.to_owned()).or_insert(idx);
+                }
+            }
+        }
+        IndexMaps {
+            textures,
+            fonts,
+            materials,
+        }
+    }
+
+    fn resolve(map: &HashMap<String, u16>, r: &NameRef, kind: &str) -> Result<u16, Error> {
+        match r {
+            NameRef::Index(i) => Ok(*i),
+            NameRef::Name(name) => map
+                .get(name)
+                .copied()
+                .ok_or_else(|| Error::InvalidToml(format!("unknown {kind} '{name}'"))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum NameRef {
+    Name(String),
+    Index(u16),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct LayoutDoc {
+    header: HeaderDoc,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    block_order: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    info: Option<LayoutInfoDoc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    textures: Option<NameListDoc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fonts: Option<NameListDoc>,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    materials_reserved: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    materials: Option<Vec<MaterialDoc>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    panes: Vec<PaneDoc>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<GroupDoc>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    user_data: Vec<UserDataDoc>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    raw_sections: Vec<RawSectionDoc>,
+}
+
+const CANONICAL_ORDER: &[&str] = &[
+    "info",
+    "textures",
+    "fonts",
+    "materials",
+    "panes",
+    "groups",
+    "user_data",
+    "raw",
+];
+
+impl LayoutDoc {
+    fn from_layout(layout: &Layout) -> Self {
+        let maps = NameMaps::from_layout(layout);
+        let mut info = None;
+        let mut textures = None;
+        let mut fonts = None;
+        let mut materials_reserved = 0;
+        let mut materials = None;
+        let mut panes = Vec::new();
+        let mut groups = Vec::new();
+        let mut user_data = Vec::new();
+        let mut raw_sections = Vec::new();
+        let mut order = Vec::new();
+        let mut non_canonical = false;
+
+        for block in &layout.blocks {
+            match block {
+                Block::Info(v) => {
+                    if info.is_some() {
+                        non_canonical = true;
+                    } else {
+                        info = Some(LayoutInfoDoc::from_info(v));
+                    }
+                    order.push("info".to_owned());
+                }
+                Block::Textures(v) => {
+                    if textures.is_some() {
+                        non_canonical = true;
+                    } else {
+                        textures = Some(NameListDoc::from_list(v));
+                    }
+                    order.push("textures".to_owned());
+                }
+                Block::Fonts(v) => {
+                    if fonts.is_some() {
+                        non_canonical = true;
+                    } else {
+                        fonts = Some(NameListDoc::from_list(v));
+                    }
+                    order.push("fonts".to_owned());
+                }
+                Block::Materials(v) => {
+                    if materials.is_some() {
+                        non_canonical = true;
+                    } else {
+                        materials_reserved = v.reserved;
+                        materials = Some(
+                            v.materials
+                                .iter()
+                                .map(|m| MaterialDoc::from_material(m, &maps))
+                                .collect(),
+                        );
+                    }
+                    order.push("materials".to_owned());
+                }
+                Block::Panes(root) => {
+                    if !panes.is_empty() {
+                        non_canonical = true;
+                    } else {
+                        flatten_panes(root, None, &maps, &mut panes);
+                    }
+                    order.push("panes".to_owned());
+                }
+                Block::Groups(root) => {
+                    if !groups.is_empty() {
+                        non_canonical = true;
+                    } else {
+                        flatten_groups(root, None, &mut groups);
+                    }
+                    order.push("groups".to_owned());
+                }
+                Block::UserData(v) => {
+                    non_canonical = true;
+                    user_data.push(UserDataDoc::from_data(v));
+                    order.push("user_data".to_owned());
+                }
+                Block::Raw(v) => {
+                    non_canonical = true;
+                    raw_sections.push(RawSectionDoc::from_raw(v));
+                    order.push("raw".to_owned());
+                }
+            }
+        }
+
+        if !non_canonical && !is_canonical_order(&order) {
+            non_canonical = true;
+        }
+
+        LayoutDoc {
+            header: HeaderDoc::from_header(&layout.header),
+            block_order: non_canonical.then_some(order),
+            info,
+            textures,
+            fonts,
+            materials_reserved,
+            materials,
+            panes,
+            groups,
+            user_data,
+            raw_sections,
+        }
+    }
+
+    fn to_layout(&self) -> Result<Layout, Error> {
+        let header = self.header.to_header()?;
+        let maps = IndexMaps::from_doc(self);
+
+        let mut info = self.info.as_ref().map(LayoutInfoDoc::to_info);
+        let mut textures = self.textures.as_ref().map(NameListDoc::to_list);
+        let mut fonts = self.fonts.as_ref().map(NameListDoc::to_list);
+        let mut materials = match &self.materials {
+            Some(list) => Some(Materials {
+                materials: list
+                    .iter()
+                    .map(|m| m.to_material(&maps))
+                    .collect::<Result<_, _>>()?,
+                reserved: self.materials_reserved,
+            }),
+            None => None,
+        };
+        let mut panes = if !self.panes.is_empty() {
+            Some(rebuild_panes(&self.panes, &maps)?)
+        } else {
+            None
+        };
+        let mut groups = if !self.groups.is_empty() {
+            Some(rebuild_groups(&self.groups)?)
+        } else {
+            None
+        };
+        let mut user_data = self.user_data.iter().map(UserDataDoc::to_data);
+        let mut raw_sections = self.raw_sections.iter().map(RawSectionDoc::to_raw);
+
+        let mut blocks = Vec::new();
+        let order: Vec<&str> = match &self.block_order {
+            Some(list) => list.iter().map(String::as_str).collect(),
+            None => CANONICAL_ORDER.to_vec(),
+        };
+
+        for tag in order {
+            match tag {
+                "info" => {
+                    if let Some(v) = info.take() {
+                        blocks.push(Block::Info(v));
+                    }
+                }
+                "textures" => {
+                    if let Some(v) = textures.take() {
+                        blocks.push(Block::Textures(v));
+                    }
+                }
+                "fonts" => {
+                    if let Some(v) = fonts.take() {
+                        blocks.push(Block::Fonts(v));
+                    }
+                }
+                "materials" => {
+                    if let Some(v) = materials.take() {
+                        blocks.push(Block::Materials(v));
+                    }
+                }
+                "panes" => {
+                    if let Some(v) = panes.take() {
+                        blocks.push(Block::Panes(v));
+                    }
+                }
+                "groups" => {
+                    if let Some(v) = groups.take() {
+                        blocks.push(Block::Groups(v));
+                    }
+                }
+                "user_data" => {
+                    if let Some(v) = user_data.next() {
+                        blocks.push(Block::UserData(v));
+                    } else if self.block_order.is_some() {
+                        return Err(Error::InvalidToml("missing user_data entry".into()));
+                    }
+                }
+                "raw" => {
+                    if let Some(v) = raw_sections.next() {
+                        blocks.push(Block::Raw(v?));
+                    } else if self.block_order.is_some() {
+                        return Err(Error::InvalidToml("missing raw_sections entry".into()));
+                    }
+                }
+                other => {
+                    return Err(Error::InvalidToml(format!("unknown block '{other}'")));
+                }
+            }
+        }
+
+        Ok(Layout { header, blocks })
+    }
+}
+
+fn is_canonical_order(order: &[String]) -> bool {
+    let mut last_idx = None;
+    for item in order {
+        let Some(idx) = CANONICAL_ORDER.iter().position(|&c| c == item) else {
+            return false;
+        };
+        if let Some(prev) = last_idx {
+            if idx <= prev {
+                return false;
+            }
+        }
+        last_idx = Some(idx);
+    }
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct LayoutInfoDoc {
+    origin: u8,
+    #[serde(default, skip_serializing_if = "is_zero_bytes")]
+    reserved: [u8; 3],
+    width: Float32,
+    height: Float32,
+    #[serde(default, with = "hex_bytes", skip_serializing_if = "Vec::is_empty")]
+    extra: Vec<u8>,
+}
+
+impl LayoutInfoDoc {
+    fn from_info(v: &LayoutInfo) -> Self {
+        LayoutInfoDoc {
+            origin: v.origin,
+            reserved: v.reserved,
+            width: Float32(v.width),
+            height: Float32(v.height),
+            extra: v.extra.clone(),
+        }
+    }
+
+    fn to_info(&self) -> LayoutInfo {
+        LayoutInfo {
+            origin: self.origin,
+            reserved: self.reserved,
+            width: self.width.0,
+            height: self.height.0,
+            extra: self.extra.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct NameListDoc {
+    #[serde(default)]
+    names: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    reserved: u16,
+}
+
+impl NameListDoc {
+    fn from_list(v: &NameList) -> Self {
+        NameListDoc {
+            names: v.names.clone(),
+            reserved: v.reserved,
+        }
+    }
+
+    fn to_list(&self) -> NameList {
+        NameList {
+            names: self.names.clone(),
+            reserved: self.reserved,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum WrapDoc {
+    Named(WrapNamed),
+    Other(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum WrapNamed {
+    Clamp,
+    Repeat,
+    Mirror,
+}
+
+impl From<Wrap> for WrapDoc {
+    fn from(w: Wrap) -> Self {
+        match w {
+            Wrap::Clamp => WrapDoc::Named(WrapNamed::Clamp),
+            Wrap::Repeat => WrapDoc::Named(WrapNamed::Repeat),
+            Wrap::Mirror => WrapDoc::Named(WrapNamed::Mirror),
+            Wrap::Other(v) => WrapDoc::Other(v),
+        }
+    }
+}
+
+impl From<WrapDoc> for Wrap {
+    fn from(w: WrapDoc) -> Self {
+        match w {
+            WrapDoc::Named(WrapNamed::Clamp) => Wrap::Clamp,
+            WrapDoc::Named(WrapNamed::Repeat) => Wrap::Repeat,
+            WrapDoc::Named(WrapNamed::Mirror) => Wrap::Mirror,
+            WrapDoc::Other(v) => Wrap::Other(v),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum FilterDoc {
+    Named(FilterNamed),
+    Other(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FilterNamed {
+    Near,
+    Linear,
+}
+
+impl From<Filter> for FilterDoc {
+    fn from(f: Filter) -> Self {
+        match f {
+            Filter::Near => FilterDoc::Named(FilterNamed::Near),
+            Filter::Linear => FilterDoc::Named(FilterNamed::Linear),
+            Filter::Other(v) => FilterDoc::Other(v),
+        }
+    }
+}
+
+impl From<FilterDoc> for Filter {
+    fn from(f: FilterDoc) -> Self {
+        match f {
+            FilterDoc::Named(FilterNamed::Near) => Filter::Near,
+            FilterDoc::Named(FilterNamed::Linear) => Filter::Linear,
+            FilterDoc::Other(v) => Filter::Other(v),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct MaterialDoc {
+    name: NameDoc,
+    black: [u8; 4],
+    white: [u8; 4],
+    tev_constants: [[u8; 4]; 5],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tex_maps: Vec<TexMapDoc>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tex_srts: Vec<TexSrtDoc>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tex_coord_gens: Vec<TexCoordGenDoc>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tev_stages: Vec<TevStageDoc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alpha_compare: Option<AlphaCompareDoc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blend: Option<BlendModeDoc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blend_alpha: Option<BlendModeDoc>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    texture_only: bool,
+    #[serde(default, with = "hex_u32", skip_serializing_if = "is_zero_u32")]
+    high_flags: u32,
+}
+
+impl MaterialDoc {
+    fn from_material(m: &Material, maps: &NameMaps) -> Self {
+        MaterialDoc {
+            name: NameDoc::from_fixed(&m.name),
+            black: rgba_to_arr(m.black),
+            white: rgba_to_arr(m.white),
+            tev_constants: m.tev_constants.map(rgba_to_arr),
+            tex_maps: m
+                .tex_maps
+                .iter()
+                .map(|t| TexMapDoc {
+                    texture: maps.texture_ref(t.texture),
+                    wrap_s: t.wrap_s.into(),
+                    wrap_t: t.wrap_t.into(),
+                    min_filter: t.min_filter.into(),
+                    mag_filter: t.mag_filter.into(),
+                    high_bits: t.high_bits,
+                })
+                .collect(),
+            tex_srts: m
+                .tex_srts
+                .iter()
+                .map(|s| TexSrtDoc {
+                    translate: vec2_to_arr(s.translate),
+                    rotate: Float32(s.rotate),
+                    scale: vec2_to_arr(s.scale),
+                })
+                .collect(),
+            tex_coord_gens: m
+                .tex_coord_gens
+                .iter()
+                .map(|g| TexCoordGenDoc {
+                    kind: g.kind,
+                    source: g.source,
+                    reserved: g.reserved,
+                })
+                .collect(),
+            tev_stages: m
+                .tev_stages
+                .iter()
+                .map(|s| TevStageDoc {
+                    color: TevCombinerDoc::from_combiner(s.color),
+                    alpha: TevCombinerDoc::from_combiner(s.alpha),
+                    konst_color: s.konst_color,
+                    konst_alpha: s.konst_alpha,
+                    konst_high: s.konst_high,
+                })
+                .collect(),
+            alpha_compare: m.alpha_compare.map(|a| AlphaCompareDoc {
+                function: a.function,
+                reserved: a.reserved,
+                reference: Float32(a.reference),
+            }),
+            blend: m.blend.map(BlendModeDoc::from_mode),
+            blend_alpha: m.blend_alpha.map(BlendModeDoc::from_mode),
+            texture_only: m.texture_only,
+            high_flags: m.high_flags,
+        }
+    }
+
+    fn to_material(&self, maps: &IndexMaps) -> Result<Material, Error> {
+        let mut tex_maps = Vec::with_capacity(self.tex_maps.len());
+        for t in &self.tex_maps {
+            tex_maps.push(TexMap {
+                texture: IndexMaps::resolve(&maps.textures, &t.texture, "texture")?,
+                wrap_s: t.wrap_s.into(),
+                wrap_t: t.wrap_t.into(),
+                min_filter: t.min_filter.into(),
+                mag_filter: t.mag_filter.into(),
+                high_bits: t.high_bits,
+            });
+        }
+        Ok(Material {
+            name: self.name.to_fixed()?,
+            black: arr_to_rgba(self.black),
+            white: arr_to_rgba(self.white),
+            tev_constants: self.tev_constants.map(arr_to_rgba),
+            tex_maps,
+            tex_srts: self
+                .tex_srts
+                .iter()
+                .map(|s| TexSrt {
+                    translate: arr_to_vec2(s.translate),
+                    rotate: s.rotate.0,
+                    scale: arr_to_vec2(s.scale),
+                })
+                .collect(),
+            tex_coord_gens: self
+                .tex_coord_gens
+                .iter()
+                .map(|g| TexCoordGen {
+                    kind: g.kind,
+                    source: g.source,
+                    reserved: g.reserved,
+                })
+                .collect(),
+            tev_stages: self
+                .tev_stages
+                .iter()
+                .map(|s| TevStage {
+                    color: s.color.to_combiner(),
+                    alpha: s.alpha.to_combiner(),
+                    konst_color: s.konst_color,
+                    konst_alpha: s.konst_alpha,
+                    konst_high: s.konst_high,
+                })
+                .collect(),
+            alpha_compare: self.alpha_compare.map(|a| AlphaCompare {
+                function: a.function,
+                reserved: a.reserved,
+                reference: a.reference.0,
+            }),
+            blend: self.blend.map(BlendModeDoc::to_mode),
+            blend_alpha: self.blend_alpha.map(BlendModeDoc::to_mode),
+            texture_only: self.texture_only,
+            high_flags: self.high_flags,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct TexMapDoc {
+    texture: NameRef,
+    wrap_s: WrapDoc,
+    wrap_t: WrapDoc,
+    min_filter: FilterDoc,
+    mag_filter: FilterDoc,
+    #[serde(default, skip_serializing_if = "is_zero_bytes")]
+    high_bits: [u8; 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct TexSrtDoc {
+    translate: [Float32; 2],
+    rotate: Float32,
+    scale: [Float32; 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct TexCoordGenDoc {
+    kind: u8,
+    source: u8,
+    #[serde(default, skip_serializing_if = "is_zero_bytes")]
+    reserved: [u8; 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct TevCombinerDoc {
+    sources: [u8; 3],
+    operands: [u8; 3],
+    mode: u8,
+    scale: u8,
+    #[serde(default, skip_serializing_if = "is_false")]
+    save_to_buffer: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    high_bit: bool,
+}
+
+impl TevCombinerDoc {
+    fn from_combiner(c: TevCombiner) -> Self {
+        TevCombinerDoc {
+            sources: c.sources,
+            operands: c.operands,
+            mode: c.mode,
+            scale: c.scale,
+            save_to_buffer: c.save_to_buffer,
+            high_bit: c.high_bit,
+        }
+    }
+
+    fn to_combiner(self) -> TevCombiner {
+        TevCombiner {
+            sources: self.sources,
+            operands: self.operands,
+            mode: self.mode,
+            scale: self.scale,
+            save_to_buffer: self.save_to_buffer,
+            high_bit: self.high_bit,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct TevStageDoc {
+    color: TevCombinerDoc,
+    alpha: TevCombinerDoc,
+    konst_color: u8,
+    konst_alpha: u8,
+    #[serde(default, with = "hex_u32", skip_serializing_if = "is_zero_u32")]
+    konst_high: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct AlphaCompareDoc {
+    function: u8,
+    #[serde(default, skip_serializing_if = "is_zero_bytes")]
+    reserved: [u8; 3],
+    reference: Float32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct BlendModeDoc {
+    op: u8,
+    src: u8,
+    dst: u8,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    logic_op: u8,
+}
+
+impl BlendModeDoc {
+    fn from_mode(m: BlendMode) -> Self {
+        BlendModeDoc {
+            op: m.op,
+            src: m.src,
+            dst: m.dst,
+            logic_op: m.logic_op,
+        }
+    }
+
+    fn to_mode(self) -> BlendMode {
+        BlendMode {
+            op: self.op,
+            src: self.src,
+            dst: self.dst,
+            logic_op: self.logic_op,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct PaneDoc {
+    name: NameDoc,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent: Option<NameDoc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent_index: Option<usize>,
+    flags: u8,
+    origin: u8,
+    alpha: u8,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    mag_flags: u8,
+    translate: [Float32; 3],
+    rotate: [Float32; 3],
+    scale: [Float32; 2],
+    size: [Float32; 2],
+    #[serde(flatten)]
+    kind: PaneKindDoc,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user_data: Option<UserDataDoc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum PaneKindDoc {
+    Null {
+        #[serde(default, with = "hex_bytes", skip_serializing_if = "Vec::is_empty")]
+        extra: Vec<u8>,
+    },
+    Picture(PictureDoc),
+    Text(TextBoxDoc),
+    Window(WindowDoc),
+    Bounding {
+        #[serde(default, with = "hex_bytes", skip_serializing_if = "Vec::is_empty")]
+        extra: Vec<u8>,
+    },
+    Part {
+        #[serde(with = "hex_bytes")]
+        body: Vec<u8>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct PictureDoc {
+    vertex_colors: [[u8; 4]; 4],
+    material: NameRef,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    reserved: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tex_coords: Vec<TexCoordsDoc>,
+    #[serde(default, with = "hex_bytes", skip_serializing_if = "Vec::is_empty")]
+    extra: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct TextBoxDoc {
+    buffer_size: u16,
+    material: NameRef,
+    font: NameRef,
+    position: u8,
+    alignment: u8,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    text_flags: u8,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    reserved: u8,
+    top_color: [u8; 4],
+    bottom_color: [u8; 4],
+    font_size: [Float32; 2],
+    char_space: Float32,
+    line_space: Float32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_raw: Option<Vec<u16>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct WindowDoc {
+    inflation: [Float32; 4],
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    window_flags: u8,
+    #[serde(default, skip_serializing_if = "is_zero_bytes")]
+    reserved: [u8; 2],
+    content: WindowContentDoc,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    frames: Vec<WindowFrameDoc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct WindowContentDoc {
+    vertex_colors: [[u8; 4]; 4],
+    material: NameRef,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    reserved: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tex_coords: Vec<TexCoordsDoc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct WindowFrameDoc {
+    material: NameRef,
+    flip: u8,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    reserved: u8,
+}
+
+fn encode_text_units(units: &[u16]) -> (Option<String>, Option<Vec<u16>>) {
+    if units.is_empty() {
+        return (Some(String::new()), None);
+    }
+    if let Some(body) = units.strip_suffix(&[0]) {
+        if !body.is_empty() && !body.contains(&0) {
+            if let Ok(s) = String::from_utf16(body) {
+                return (Some(s), None);
+            }
+        }
+    }
+    (None, Some(units.to_vec()))
+}
+
+fn decode_text_units(text: Option<&str>, raw: Option<&[u16]>) -> Result<Vec<u16>, Error> {
+    match (text, raw) {
+        (Some(s), None) => {
+            if s.is_empty() {
+                Ok(Vec::new())
+            } else {
+                let mut units: Vec<u16> = s.encode_utf16().collect();
+                units.push(0);
+                Ok(units)
+            }
+        }
+        (None, Some(units)) => Ok(units.to_vec()),
+        _ => Err(Error::InvalidToml(
+            "text box must set exactly one of 'text' or 'text_raw'".into(),
+        )),
+    }
+}
+
+fn flatten_panes(
+    node: &PaneNode,
+    parent_idx: Option<usize>,
+    maps: &NameMaps,
+    out: &mut Vec<PaneDoc>,
+) {
+    let p = &node.pane;
+    let name = NameDoc::from_fixed(&p.name);
+    let (parent, parent_index) = match parent_idx {
+        None => (None, None),
+        Some(idx) => {
+            let parent_name = out[idx].name.clone();
+            let unique = out.iter().filter(|d| d.name == parent_name).count() == 1;
+            if unique {
+                (Some(parent_name), None)
+            } else {
+                (Some(parent_name), Some(idx))
+            }
+        }
+    };
+    let kind = match &p.kind {
+        PaneKind::Null { extra } => PaneKindDoc::Null {
+            extra: extra.clone(),
+        },
+        PaneKind::Bounding { extra } => PaneKindDoc::Bounding {
+            extra: extra.clone(),
+        },
+        PaneKind::Part { body } => PaneKindDoc::Part { body: body.clone() },
+        PaneKind::Picture(pic) => PaneKindDoc::Picture(PictureDoc {
+            vertex_colors: pic.vertex_colors.map(rgba_to_arr),
+            material: maps.material_ref(pic.material),
+            reserved: pic.reserved,
+            tex_coords: pic.tex_coords.iter().copied().map(Into::into).collect(),
+            extra: pic.extra.clone(),
+        }),
+        PaneKind::Text(t) => {
+            let (text, text_raw) = encode_text_units(&t.text);
+            PaneKindDoc::Text(TextBoxDoc {
+                buffer_size: t.buffer_size,
+                material: maps.material_ref(t.material),
+                font: maps.font_ref(t.font),
+                position: t.position,
+                alignment: t.alignment,
+                text_flags: t.flags,
+                reserved: t.reserved,
+                top_color: rgba_to_arr(t.top_color),
+                bottom_color: rgba_to_arr(t.bottom_color),
+                font_size: vec2_to_arr(t.font_size),
+                char_space: Float32(t.char_space),
+                line_space: Float32(t.line_space),
+                text,
+                text_raw,
+            })
+        }
+        PaneKind::Window(w) => PaneKindDoc::Window(WindowDoc {
+            inflation: w.inflation.map(Float32),
+            window_flags: w.flags,
+            reserved: w.reserved,
+            content: WindowContentDoc {
+                vertex_colors: w.content.vertex_colors.map(rgba_to_arr),
+                material: maps.material_ref(w.content.material),
+                reserved: w.content.reserved,
+                tex_coords: w
+                    .content
+                    .tex_coords
+                    .iter()
+                    .copied()
+                    .map(Into::into)
+                    .collect(),
+            },
+            frames: w
+                .frames
+                .iter()
+                .map(|f| WindowFrameDoc {
+                    material: maps.material_ref(f.material),
+                    flip: f.flip,
+                    reserved: f.reserved,
+                })
+                .collect(),
+        }),
+    };
+    let my_idx = out.len();
+    out.push(PaneDoc {
+        name,
+        parent,
+        parent_index,
+        flags: p.flags,
+        origin: p.origin,
+        alpha: p.alpha,
+        mag_flags: p.mag_flags,
+        translate: vec3_to_arr(p.translate),
+        rotate: vec3_to_arr(p.rotate),
+        scale: vec2_to_arr(p.scale),
+        size: vec2_to_arr(p.size),
+        kind,
+        user_data: node.user_data.as_ref().map(UserDataDoc::from_data),
+    });
+    for child in &node.children {
+        flatten_panes(child, Some(my_idx), maps, out);
+    }
+}
+
+fn rebuild_panes(docs: &[PaneDoc], maps: &IndexMaps) -> Result<PaneNode, Error> {
+    let mut nodes = Vec::with_capacity(docs.len());
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); docs.len()];
+    let mut root = None;
+
+    for (i, d) in docs.iter().enumerate() {
+        let kind = match &d.kind {
+            PaneKindDoc::Null { extra } => PaneKind::Null {
+                extra: extra.clone(),
+            },
+            PaneKindDoc::Bounding { extra } => PaneKind::Bounding {
+                extra: extra.clone(),
+            },
+            PaneKindDoc::Part { body } => PaneKind::Part { body: body.clone() },
+            PaneKindDoc::Picture(pic) => PaneKind::Picture(Picture {
+                vertex_colors: pic.vertex_colors.map(arr_to_rgba),
+                material: IndexMaps::resolve(&maps.materials, &pic.material, "material")?,
+                reserved: pic.reserved,
+                tex_coords: pic.tex_coords.iter().copied().map(Into::into).collect(),
+                extra: pic.extra.clone(),
+            }),
+            PaneKindDoc::Text(t) => PaneKind::Text(TextBox {
+                buffer_size: t.buffer_size,
+                material: IndexMaps::resolve(&maps.materials, &t.material, "material")?,
+                font: IndexMaps::resolve(&maps.fonts, &t.font, "font")?,
+                position: t.position,
+                alignment: t.alignment,
+                flags: t.text_flags,
+                reserved: t.reserved,
+                top_color: arr_to_rgba(t.top_color),
+                bottom_color: arr_to_rgba(t.bottom_color),
+                font_size: arr_to_vec2(t.font_size),
+                char_space: t.char_space.0,
+                line_space: t.line_space.0,
+                text: decode_text_units(t.text.as_deref(), t.text_raw.as_deref())?,
+            }),
+            PaneKindDoc::Window(w) => PaneKind::Window(Window {
+                inflation: w.inflation.map(|v| v.0),
+                flags: w.window_flags,
+                reserved: w.reserved,
+                content: WindowContent {
+                    vertex_colors: w.content.vertex_colors.map(arr_to_rgba),
+                    material: IndexMaps::resolve(&maps.materials, &w.content.material, "material")?,
+                    reserved: w.content.reserved,
+                    tex_coords: w
+                        .content
+                        .tex_coords
+                        .iter()
+                        .copied()
+                        .map(Into::into)
+                        .collect(),
+                },
+                frames: w
+                    .frames
+                    .iter()
+                    .map(|f| {
+                        Ok(WindowFrame {
+                            material: IndexMaps::resolve(&maps.materials, &f.material, "material")?,
+                            flip: f.flip,
+                            reserved: f.reserved,
+                        })
+                    })
+                    .collect::<Result<_, Error>>()?,
+            }),
+        };
+        let pane = Pane {
+            flags: d.flags,
+            origin: d.origin,
+            alpha: d.alpha,
+            mag_flags: d.mag_flags,
+            name: d.name.to_fixed()?,
+            translate: arr_to_vec3(d.translate),
+            rotate: arr_to_vec3(d.rotate),
+            scale: arr_to_vec2(d.scale),
+            size: arr_to_vec2(d.size),
+            kind,
+        };
+        nodes.push(PaneNode {
+            pane,
+            user_data: d.user_data.as_ref().map(UserDataDoc::to_data),
+            children: Vec::new(),
+        });
+
+        let parent_idx = if let Some(idx) = d.parent_index {
+            if idx >= docs.len() || idx == i {
+                return Err(Error::InvalidToml(format!("invalid parent_index {idx}")));
+            }
+            Some(idx)
+        } else if let Some(ref parent_name) = d.parent {
+            let found = docs[..i]
+                .iter()
+                .rposition(|cand| &cand.name == parent_name)
+                .or_else(|| docs.iter().position(|cand| &cand.name == parent_name));
+            Some(found.ok_or_else(|| {
+                Error::InvalidToml(format!("unknown parent pane '{parent_name:?}'"))
+            })?)
+        } else {
+            None
+        };
+
+        match parent_idx {
+            None => {
+                if root.is_some() {
+                    return Err(Error::InvalidToml("more than one root pane".into()));
+                }
+                root = Some(i);
+            }
+            Some(p) => children[p].push(i),
+        }
+    }
+
+    let root_idx = root.ok_or_else(|| Error::InvalidToml("layout has no root pane".into()))?;
+    let mut slots: Vec<Option<PaneNode>> = nodes.into_iter().map(Some).collect();
+    build_pane_tree(root_idx, &children, &mut slots)
+}
+
+fn build_pane_tree(
+    idx: usize,
+    children: &[Vec<usize>],
+    slots: &mut [Option<PaneNode>],
+) -> Result<PaneNode, Error> {
+    let mut node = slots[idx]
+        .take()
+        .ok_or_else(|| Error::InvalidToml("cycle in pane parents".into()))?;
+    for &child_idx in &children[idx] {
+        node.children
+            .push(build_pane_tree(child_idx, children, slots)?);
+    }
+    Ok(node)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct GroupDoc {
+    name: NameDoc,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent: Option<NameDoc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    panes: Vec<NameDoc>,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    reserved: u16,
+}
+
+fn flatten_groups(node: &GroupNode, parent_idx: Option<usize>, out: &mut Vec<GroupDoc>) {
+    let name = NameDoc::from_fixed(&node.group.name);
+    let (parent, parent_index) = match parent_idx {
+        None => (None, None),
+        Some(idx) => {
+            let parent_name = out[idx].name.clone();
+            let unique = out.iter().filter(|d| d.name == parent_name).count() == 1;
+            if unique {
+                (Some(parent_name), None)
+            } else {
+                (Some(parent_name), Some(idx))
+            }
+        }
+    };
+    let my_idx = out.len();
+    out.push(GroupDoc {
+        name,
+        parent,
+        parent_index,
+        panes: node.group.panes.iter().map(NameDoc::from_fixed).collect(),
+        reserved: node.group.reserved,
+    });
+    for child in &node.children {
+        flatten_groups(child, Some(my_idx), out);
+    }
+}
+
+fn rebuild_groups(docs: &[GroupDoc]) -> Result<GroupNode, Error> {
+    let mut nodes = Vec::with_capacity(docs.len());
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); docs.len()];
+    let mut root = None;
+
+    for (i, d) in docs.iter().enumerate() {
+        let panes = d
+            .panes
+            .iter()
+            .map(NameDoc::to_fixed)
+            .collect::<Result<_, _>>()?;
+        nodes.push(GroupNode {
+            group: Group {
+                name: d.name.to_fixed()?,
+                panes,
+                reserved: d.reserved,
+            },
+            children: Vec::new(),
+        });
+
+        let parent_idx = if let Some(idx) = d.parent_index {
+            if idx >= docs.len() || idx == i {
+                return Err(Error::InvalidToml(format!(
+                    "invalid group parent_index {idx}"
+                )));
+            }
+            Some(idx)
+        } else if let Some(ref parent_name) = d.parent {
+            let found = docs[..i]
+                .iter()
+                .rposition(|cand| &cand.name == parent_name)
+                .or_else(|| docs.iter().position(|cand| &cand.name == parent_name));
+            Some(found.ok_or_else(|| {
+                Error::InvalidToml(format!("unknown parent group '{parent_name:?}'"))
+            })?)
+        } else {
+            None
+        };
+
+        match parent_idx {
+            None => {
+                if root.is_some() {
+                    return Err(Error::InvalidToml("more than one root group".into()));
+                }
+                root = Some(i);
+            }
+            Some(p) => children[p].push(i),
+        }
+    }
+
+    let root_idx = root.ok_or_else(|| Error::InvalidToml("layout has no root group".into()))?;
+    let mut slots: Vec<Option<GroupNode>> = nodes.into_iter().map(Some).collect();
+    build_group_tree(root_idx, &children, &mut slots)
+}
+
+fn build_group_tree(
+    idx: usize,
+    children: &[Vec<usize>],
+    slots: &mut [Option<GroupNode>],
+) -> Result<GroupNode, Error> {
+    let mut node = slots[idx]
+        .take()
+        .ok_or_else(|| Error::InvalidToml("cycle in group parents".into()))?;
+    for &child_idx in &children[idx] {
+        node.children
+            .push(build_group_tree(child_idx, children, slots)?);
+    }
+    Ok(node)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct UserDataDoc {
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    reserved: u16,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    entries: Vec<UserDataEntryDoc>,
+}
+
+impl UserDataDoc {
+    fn from_data(v: &UserData) -> Self {
+        UserDataDoc {
+            reserved: v.reserved,
+            entries: v
+                .entries
+                .iter()
+                .map(|e| UserDataEntryDoc {
+                    name: e.name.clone(),
+                    value: match &e.value {
+                        UserDataValue::String(s) => UserDataValueDoc::String(s.clone()),
+                        UserDataValue::Ints(xs) => UserDataValueDoc::Ints(xs.clone()),
+                        UserDataValue::Floats(xs) => {
+                            UserDataValueDoc::Floats(xs.iter().copied().map(Float32).collect())
+                        }
+                    },
+                    reserved: e.reserved,
+                })
+                .collect(),
+        }
+    }
+
+    fn to_data(&self) -> UserData {
+        UserData {
+            reserved: self.reserved,
+            entries: self
+                .entries
+                .iter()
+                .map(|e| UserDataEntry {
+                    name: e.name.clone(),
+                    value: match &e.value {
+                        UserDataValueDoc::String(s) => UserDataValue::String(s.clone()),
+                        UserDataValueDoc::Ints(xs) => UserDataValue::Ints(xs.clone()),
+                        UserDataValueDoc::Floats(xs) => {
+                            UserDataValue::Floats(xs.iter().map(|v| v.0).collect())
+                        }
+                    },
+                    reserved: e.reserved,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct UserDataEntryDoc {
+    name: String,
+    #[serde(flatten)]
+    value: UserDataValueDoc,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    reserved: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "lowercase")]
+enum UserDataValueDoc {
+    String(String),
+    Ints(Vec<i32>),
+    Floats(Vec<Float32>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lytkit_testkit::fixtures;
+
+    #[test]
+    fn synthetic_layout_round_trip() {
+        let layout = fixtures::layout();
+        let bytes = layout.write().unwrap();
+        let text = bclyt_to_toml(&bytes).unwrap();
+        assert!(text.contains("parent = \"RootPane\""));
+        assert!(text.contains("material = \""));
+        let back = toml_to_bclyt(&text).unwrap();
+        assert_eq!(back, bytes);
+    }
+
+    #[test]
+    fn special_floats_and_names_round_trip() {
+        let mut layout = fixtures::layout();
+        let root = layout.root_pane_mut().unwrap();
+        root.pane.translate.x = -0.0;
+        root.pane.translate.y = f32::from_bits(0x7fc0_1234);
+        root.pane.name.0[10] = b'!';
+        let bytes = layout.write().unwrap();
+        let text = layout_to_toml(&layout).unwrap();
+        let back = layout_from_toml(&text).unwrap();
+        assert_eq!(back.write().unwrap(), bytes);
+    }
+}
