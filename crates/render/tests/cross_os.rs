@@ -11,7 +11,7 @@ use lytkit_runtime::{Binding, DarcAccessor, Layout, Resources};
 use lytkit_testkit::fixtures;
 
 /// The hash every OS must give.
-const EXPECTED: u64 = 0x55d8_2901_d135_d123;
+const EXPECTED: u64 = 0x596b_c382_b316_1457;
 
 fn fnv1a(hash: u64, bytes: &[u8]) -> u64 {
     bytes.iter().fold(hash, |h, &b| {

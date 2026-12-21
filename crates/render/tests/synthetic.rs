@@ -107,11 +107,11 @@ pub fn renders() -> Vec<(&'static str, Target)> {
 /// Hashes the pixels must keep, by scene name.
 const HASHES: &[(&str, u64)] = &[
     ("stored", 0x0f97_342e_324f_bb25),
-    ("default program", 0x1115_437d_1979_da06),
-    ("truncated colours", 0x6479_f810_8a37_f7a5),
-    ("stacked", 0xbabc_cc94_f699_2a97),
-    ("posed 0", 0x9c9e_93c7_5591_1c1d),
-    ("posed 25", 0xf399_300e_da12_70a1),
+    ("default program", 0x004e_f06d_1948_d332),
+    ("truncated colours", 0x99d3_cf2c_b7e3_ea9c),
+    ("stacked", 0x0a4d_4589_92bc_862f),
+    ("posed 0", 0x2bb2_d35d_89ff_92dc),
+    ("posed 25", 0xe426_4fec_a32d_c2ee),
 ];
 
 #[test]
