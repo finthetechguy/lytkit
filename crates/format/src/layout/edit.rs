@@ -1,0 +1,469 @@
+//! Structural editing for panes, materials, groups, textures and fonts.
+
+use alloc::collections::BTreeSet;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use crate::error::{Error, Result};
+use crate::layout::group::{Group, GroupNode};
+use crate::layout::material::{Material, Materials};
+use crate::layout::names::NameList;
+use crate::layout::pane::{PaneKind, PaneNode};
+use crate::layout::{Block, Layout};
+use crate::text::FixedName;
+
+impl Layout {
+    /// Adds `node` under `parent` at `index` (or at the end when `None`).
+    pub fn add_pane(&mut self, parent: &str, index: Option<usize>, node: PaneNode) -> Result<()> {
+        let mut seen = BTreeSet::new();
+        for p in node.iter() {
+            let name = p.pane.name.to_str();
+            if name.is_empty() {
+                return Err(Error::invalid("pane name is empty", 0));
+            }
+            if p.pane.name.bytes().contains(&0) {
+                return Err(Error::invalid("pane name holds a zero byte", 0));
+            }
+            let owned = name.into_owned();
+            if !seen.insert(owned.clone()) {
+                return Err(Error::invalid("duplicate pane name", 0));
+            }
+            if self.pane(&owned).is_some() {
+                return Err(Error::invalid("pane name already exists", 0));
+            }
+        }
+        let target = self
+            .pane_mut(parent)
+            .ok_or_else(|| Error::invalid("parent pane not found", 0))?;
+        let at = index.unwrap_or(target.children.len());
+        if at > target.children.len() {
+            return Err(Error::invalid("pane index out of range", 0));
+        }
+        target.children.insert(at, node);
+        Ok(())
+    }
+
+    /// Removes and returns the pane named `name` and its subtree.
+    pub fn remove_pane(&mut self, name: &str) -> Result<PaneNode> {
+        let root = self
+            .root_pane_mut()
+            .ok_or_else(|| Error::invalid("layout has no root pane", 0))?;
+        if root.pane.name == name {
+            return Err(Error::invalid("cannot remove root pane", 0));
+        }
+        remove_pane_in(root, name).ok_or_else(|| Error::invalid("pane not found", 0))
+    }
+
+    /// Moves `name` under `new_parent` at `index` (or at the end when `None`).
+    pub fn reparent_pane(
+        &mut self,
+        name: &str,
+        new_parent: &str,
+        index: Option<usize>,
+    ) -> Result<()> {
+        let root = self
+            .root_pane()
+            .ok_or_else(|| Error::invalid("layout has no root pane", 0))?;
+        if root.pane.name == name {
+            return Err(Error::invalid("cannot reparent root pane", 0));
+        }
+        let node = root
+            .find(name)
+            .ok_or_else(|| Error::invalid("pane not found", 0))?;
+        if node.find(new_parent).is_some() {
+            return Err(Error::invalid("cannot reparent pane into itself", 0));
+        }
+        if root.find(new_parent).is_none() {
+            return Err(Error::invalid("target parent pane not found", 0));
+        }
+        let removed = self.remove_pane(name)?;
+        let target = self
+            .pane_mut(new_parent)
+            .ok_or_else(|| Error::invalid("target parent pane not found", 0))?;
+        let at = index.unwrap_or(target.children.len());
+        if at > target.children.len() {
+            return Err(Error::invalid("pane index out of range", 0));
+        }
+        target.children.insert(at, removed);
+        Ok(())
+    }
+
+    /// Moves `name` to `new_index` among its siblings.
+    pub fn reorder_pane(&mut self, name: &str, new_index: usize) -> Result<()> {
+        let root = self
+            .root_pane_mut()
+            .ok_or_else(|| Error::invalid("layout has no root pane", 0))?;
+        if root.pane.name == name {
+            return Err(Error::invalid("cannot reorder root pane", 0));
+        }
+        reorder_pane_in(root, name, new_index)
+    }
+
+    /// Appends `material` and returns its index.
+    pub fn add_material(&mut self, material: Material) -> Result<u16> {
+        let name = material.name.to_str();
+        if name.is_empty() {
+            return Err(Error::invalid("material name is empty", 0));
+        }
+        if self.material(&name).is_some() {
+            return Err(Error::invalid("material name already exists", 0));
+        }
+        let idx = self.ensure_materials_block().materials.len();
+        let out = u16::try_from(idx).map_err(|_| Error::invalid("too many materials", 0))?;
+        self.ensure_materials_block().materials.push(material);
+        Ok(out)
+    }
+
+    /// Removes the material at `index` and shifts higher material indices down.
+    pub fn remove_material(&mut self, index: usize) -> Result<Material> {
+        let count = self.materials().len();
+        if index >= count {
+            return Err(Error::invalid("material index out of range", 0));
+        }
+        let target =
+            u16::try_from(index).map_err(|_| Error::invalid("material index out of range", 0))?;
+        if let Some(root) = self.root_pane() {
+            for node in root.iter() {
+                if pane_uses_material(&node.pane.kind, target) {
+                    return Err(Error::invalid("material is still used by a pane", 0));
+                }
+            }
+        }
+        let removed = self.ensure_materials_block().materials.remove(index);
+        if let Some(root) = self.root_pane_mut() {
+            fixup_material_indices(root, target);
+        }
+        Ok(removed)
+    }
+
+    /// Adds `group` as a child of the group named `parent`.
+    pub fn add_group(&mut self, parent: &str, group: Group) -> Result<()> {
+        let name = group.name.to_str();
+        if name.is_empty() {
+            return Err(Error::invalid("group name is empty", 0));
+        }
+        if self.group(&name).is_some() {
+            return Err(Error::invalid("group name already exists", 0));
+        }
+        let root = self
+            .blocks
+            .iter_mut()
+            .find_map(|b| match b {
+                Block::Groups(v) => Some(v),
+                _ => None,
+            })
+            .ok_or_else(|| Error::invalid("layout has no root group", 0))?;
+        let target = find_group_node_mut(root, parent)
+            .ok_or_else(|| Error::invalid("parent group not found", 0))?;
+        target.children.push(GroupNode {
+            group,
+            children: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// Removes and returns the group named `name` and its child groups.
+    pub fn remove_group(&mut self, name: &str) -> Result<GroupNode> {
+        let root = self
+            .blocks
+            .iter_mut()
+            .find_map(|b| match b {
+                Block::Groups(v) => Some(v),
+                _ => None,
+            })
+            .ok_or_else(|| Error::invalid("layout has no root group", 0))?;
+        if root.group.name == name {
+            return Err(Error::invalid("cannot remove root group", 0));
+        }
+        remove_group_in(root, name).ok_or_else(|| Error::invalid("group not found", 0))
+    }
+
+    /// Adds a pane name to `group`.
+    pub fn add_group_member(&mut self, group: &str, pane: &str) -> Result<()> {
+        if pane.is_empty() {
+            return Err(Error::invalid("group member name is empty", 0));
+        }
+        let fixed = FixedName::<0x10>::new(pane)
+            .ok_or_else(|| Error::invalid("invalid group member name", 0))?;
+        let target = self
+            .group_mut(group)
+            .ok_or_else(|| Error::invalid("group not found", 0))?;
+        if target.panes.iter().any(|p| p == pane) {
+            return Err(Error::invalid("pane is already in group", 0));
+        }
+        target.panes.push(fixed);
+        Ok(())
+    }
+
+    /// Removes a pane name from `group`, returning `true` if it was present.
+    pub fn remove_group_member(&mut self, group: &str, pane: &str) -> Result<bool> {
+        let target = self
+            .group_mut(group)
+            .ok_or_else(|| Error::invalid("group not found", 0))?;
+        if let Some(pos) = target.panes.iter().position(|p| p == pane) {
+            target.panes.remove(pos);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// Appends a texture name to `txl1` and returns its index.
+    pub fn add_texture(&mut self, name: &str) -> Result<u16> {
+        validate_list_name(name, "texture")?;
+        if self.textures().iter().any(|n| n == name) {
+            return Err(Error::invalid("texture name already exists", 0));
+        }
+        let list = self.ensure_textures_block();
+        let out =
+            u16::try_from(list.names.len()).map_err(|_| Error::invalid("too many textures", 0))?;
+        list.names.push(name.to_string());
+        Ok(out)
+    }
+
+    /// Removes the texture at `index` from `txl1` and shifts higher material texture indices down.
+    pub fn remove_texture(&mut self, index: usize) -> Result<String> {
+        if index >= self.textures().len() {
+            return Err(Error::invalid("texture index out of range", 0));
+        }
+        let target =
+            u16::try_from(index).map_err(|_| Error::invalid("texture index out of range", 0))?;
+        for m in self.materials() {
+            if m.tex_maps.iter().any(|tm| tm.texture == target) {
+                return Err(Error::invalid("texture is still used by a material", 0));
+            }
+        }
+        let removed = self.ensure_textures_block().names.remove(index);
+        if let Some(mats) = self.materials_mut() {
+            for m in mats {
+                for tm in &mut m.tex_maps {
+                    if tm.texture > target {
+                        tm.texture -= 1;
+                    }
+                }
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Appends a font name to `fnl1` and returns its index.
+    pub fn add_font(&mut self, name: &str) -> Result<u16> {
+        validate_list_name(name, "font")?;
+        if self.fonts().iter().any(|n| n == name) {
+            return Err(Error::invalid("font name already exists", 0));
+        }
+        let list = self.ensure_fonts_block();
+        let out =
+            u16::try_from(list.names.len()).map_err(|_| Error::invalid("too many fonts", 0))?;
+        list.names.push(name.to_string());
+        Ok(out)
+    }
+
+    /// Removes the font at `index` from `fnl1` and shifts higher text box font indices down.
+    pub fn remove_font(&mut self, index: usize) -> Result<String> {
+        if index >= self.fonts().len() {
+            return Err(Error::invalid("font index out of range", 0));
+        }
+        let target =
+            u16::try_from(index).map_err(|_| Error::invalid("font index out of range", 0))?;
+        if let Some(root) = self.root_pane() {
+            for node in root.iter() {
+                if let PaneKind::Text(t) = &node.pane.kind
+                    && t.font == target
+                {
+                    return Err(Error::invalid("font is still used by a text box", 0));
+                }
+            }
+        }
+        let removed = self.ensure_fonts_block().names.remove(index);
+        if let Some(root) = self.root_pane_mut() {
+            fixup_font_indices(root, target);
+        }
+        Ok(removed)
+    }
+
+    fn ensure_textures_block(&mut self) -> &mut NameList {
+        if !self.blocks.iter().any(|b| matches!(b, Block::Textures(_))) {
+            let at = self
+                .blocks
+                .iter()
+                .position(|b| matches!(b, Block::Info(_)))
+                .map_or(0, |i| i + 1);
+            self.blocks.insert(at, Block::Textures(NameList::default()));
+        }
+        self.blocks
+            .iter_mut()
+            .find_map(|b| match b {
+                Block::Textures(v) => Some(v),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn ensure_fonts_block(&mut self) -> &mut NameList {
+        if !self.blocks.iter().any(|b| matches!(b, Block::Fonts(_))) {
+            let at = self
+                .blocks
+                .iter()
+                .rposition(|b| matches!(b, Block::Info(_) | Block::Textures(_)))
+                .map_or(0, |i| i + 1);
+            self.blocks.insert(at, Block::Fonts(NameList::default()));
+        }
+        self.blocks
+            .iter_mut()
+            .find_map(|b| match b {
+                Block::Fonts(v) => Some(v),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn ensure_materials_block(&mut self) -> &mut Materials {
+        if !self.blocks.iter().any(|b| matches!(b, Block::Materials(_))) {
+            let at = self
+                .blocks
+                .iter()
+                .rposition(|b| matches!(b, Block::Info(_) | Block::Textures(_) | Block::Fonts(_)))
+                .map_or(0, |i| i + 1);
+            self.blocks
+                .insert(at, Block::Materials(Materials::default()));
+        }
+        self.blocks
+            .iter_mut()
+            .find_map(|b| match b {
+                Block::Materials(v) => Some(v),
+                _ => None,
+            })
+            .unwrap()
+    }
+}
+
+fn validate_list_name(name: &str, what: &str) -> Result<()> {
+    if name.is_empty() {
+        return Err(Error::invalid(
+            if what == "texture" {
+                "texture name is empty"
+            } else {
+                "font name is empty"
+            },
+            0,
+        ));
+    }
+    if name.as_bytes().contains(&0) {
+        return Err(Error::invalid(
+            if what == "texture" {
+                "texture name holds a zero byte"
+            } else {
+                "font name holds a zero byte"
+            },
+            0,
+        ));
+    }
+    Ok(())
+}
+
+fn remove_pane_in(parent: &mut PaneNode, name: &str) -> Option<PaneNode> {
+    if let Some(pos) = parent.children.iter().position(|c| c.pane.name == name) {
+        return Some(parent.children.remove(pos));
+    }
+    for child in &mut parent.children {
+        if let Some(removed) = remove_pane_in(child, name) {
+            return Some(removed);
+        }
+    }
+    None
+}
+
+fn reorder_pane_in(parent: &mut PaneNode, name: &str, new_index: usize) -> Result<()> {
+    if let Some(pos) = parent.children.iter().position(|c| c.pane.name == name) {
+        if new_index >= parent.children.len() {
+            return Err(Error::invalid("pane index out of range", 0));
+        }
+        let node = parent.children.remove(pos);
+        parent.children.insert(new_index, node);
+        return Ok(());
+    }
+    for child in &mut parent.children {
+        match reorder_pane_in(child, name, new_index) {
+            Ok(()) => return Ok(()),
+            Err(e) if matches!(e.kind(), crate::ErrorKind::Invalid("pane not found")) => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(Error::invalid("pane not found", 0))
+}
+
+fn pane_uses_material(kind: &PaneKind, index: u16) -> bool {
+    match kind {
+        PaneKind::Picture(p) => p.material == index,
+        PaneKind::Text(t) => t.material == index,
+        PaneKind::Window(w) => {
+            w.content.material == index || w.frames.iter().any(|f| f.material == index)
+        }
+        _ => false,
+    }
+}
+
+fn fixup_material_indices(node: &mut PaneNode, removed: u16) {
+    match &mut node.pane.kind {
+        PaneKind::Picture(p) => {
+            if p.material > removed {
+                p.material -= 1;
+            }
+        }
+        PaneKind::Text(t) => {
+            if t.material > removed {
+                t.material -= 1;
+            }
+        }
+        PaneKind::Window(w) => {
+            if w.content.material > removed {
+                w.content.material -= 1;
+            }
+            for f in &mut w.frames {
+                if f.material > removed {
+                    f.material -= 1;
+                }
+            }
+        }
+        _ => {}
+    }
+    for child in &mut node.children {
+        fixup_material_indices(child, removed);
+    }
+}
+
+fn fixup_font_indices(node: &mut PaneNode, removed: u16) {
+    if let PaneKind::Text(t) = &mut node.pane.kind
+        && t.font > removed
+    {
+        t.font -= 1;
+    }
+    for child in &mut node.children {
+        fixup_font_indices(child, removed);
+    }
+}
+
+fn find_group_node_mut<'a>(node: &'a mut GroupNode, name: &str) -> Option<&'a mut GroupNode> {
+    if node.group.name == name {
+        return Some(node);
+    }
+    for child in &mut node.children {
+        if let Some(found) = find_group_node_mut(child, name) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn remove_group_in(parent: &mut GroupNode, name: &str) -> Option<GroupNode> {
+    if let Some(pos) = parent.children.iter().position(|c| c.group.name == name) {
+        return Some(parent.children.remove(pos));
+    }
+    for child in &mut parent.children {
+        if let Some(removed) = remove_group_in(child, name) {
+            return Some(removed);
+        }
+    }
+    None
+}

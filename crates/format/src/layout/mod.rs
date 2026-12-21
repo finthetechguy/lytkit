@@ -1,5 +1,6 @@
 //! Layout files (`CLYT`): screen settings, textures, fonts, materials, the pane tree and groups.
 
+mod edit;
 mod group;
 mod info;
 mod material;
