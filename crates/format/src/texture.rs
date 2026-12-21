@@ -102,6 +102,11 @@ impl TextureFormat {
             Other(_) => return None,
         })
     }
+
+    /// The smallest stored side: 16 for ETC1 and 8 for every other format.
+    pub fn min_side(self) -> usize {
+        if self == TextureFormat::Etc1 { 16 } else { 8 }
+    }
 }
 
 /// The stored size of one side: the next power of two, and at least 8.
@@ -183,9 +188,13 @@ impl Texture {
         Ok(w.into_inner())
     }
 
-    /// Width and height of the stored image, padded to whole tiles.
+    /// Width and height of the stored image, padded to powers of two and the format's smallest side.
     pub fn padded_size(&self) -> (usize, usize) {
-        (padded_side(self.width), padded_side(self.height))
+        let min = self.format.min_side();
+        (
+            padded_side(self.width).max(min),
+            padded_side(self.height).max(min),
+        )
     }
 
     /// The image size the format and the padded size call for, or `None` for an unknown format.

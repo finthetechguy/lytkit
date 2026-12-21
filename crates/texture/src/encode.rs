@@ -22,7 +22,7 @@ pub fn encode(image: &Image, format: TextureFormat) -> Result<Vec<u8>, Error> {
             have: image.pixels.len(),
         });
     }
-    let (pw, ph) = padded_size(image.width, image.height);
+    let (pw, ph) = padded_size(image.width, image.height, format);
     if image.width == 0 || image.height == 0 {
         return Ok(vec![0; image_len(pw, ph, bits)]);
     }
@@ -128,7 +128,7 @@ mod tests {
         };
         assert!(encode(&short, L8).is_err());
         assert_eq!(encode(&Image::new(0, 0), L4).unwrap().len(), 32);
-        assert_eq!(encode(&Image::new(0, 0), Etc1).unwrap().len(), 32);
+        assert_eq!(encode(&Image::new(0, 0), Etc1).unwrap().len(), 128);
         assert_eq!(encode(&Image::new(0, 0), Etc1A4).unwrap().len(), 64);
     }
 }

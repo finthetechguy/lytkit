@@ -421,6 +421,8 @@ mod tests {
             etca.extend_from_slice(&alpha.to_le_bytes());
             etca.extend_from_slice(&w.to_le_bytes());
         }
+        // ETC1 is stored at 16 × 16 or more, so three more tiles follow.
+        etc.resize(128, 0);
         let image = decode(&etc, 8, 8, TextureFormat::Etc1).unwrap();
         for (b, (x, y)) in [(0, 0), (4, 0), (0, 4), (4, 4)].into_iter().enumerate() {
             let r = (0x11 * b as i16 - 8).max(0) as u8;

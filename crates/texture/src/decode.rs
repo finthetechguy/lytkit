@@ -58,7 +58,7 @@ pub fn bits_per_pixel(format: TextureFormat) -> Result<usize, Error> {
 
 /// Byte length of the stored image for a texture of `width` × `height`.
 pub fn stored_len(width: usize, height: usize, format: TextureFormat) -> Result<usize, Error> {
-    let (w, h) = padded_size(width, height);
+    let (w, h) = padded_size(width, height, format);
     Ok(image_len(w, h, bits_per_pixel(format)?))
 }
 
@@ -69,7 +69,7 @@ pub fn decode(
     height: usize,
     format: TextureFormat,
 ) -> Result<Image, Error> {
-    let (pw, ph) = padded_size(width, height);
+    let (pw, ph) = padded_size(width, height, format);
     let need = stored_len(width, height, format)?;
     if data.len() < need {
         return Err(Error::Short {

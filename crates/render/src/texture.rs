@@ -45,7 +45,7 @@ impl TextureImage {
         height: usize,
         format: TextureFormat,
     ) -> Result<TextureImage, Error> {
-        let (pw, ph) = padded_size(width.max(1), height.max(1));
+        let (pw, ph) = padded_size(width.max(1), height.max(1), format);
         let image = decode(data, pw, ph, format)?;
         let alpha_only = matches!(format, TextureFormat::A4 | TextureFormat::A8);
         let texels = image
@@ -254,7 +254,7 @@ mod tests {
 
     /// An RGBA8 texture of `w` × `h` whose padded texel at (x, y) is (x·10, y·10, 7, 255).
     fn ramp(w: usize, h: usize) -> TextureImage {
-        let (pw, ph) = padded_size(w, h);
+        let (pw, ph) = padded_size(w, h, TextureFormat::Rgba8);
         let mut img = Image::new(pw, ph);
         for y in 0..ph {
             for x in 0..pw {

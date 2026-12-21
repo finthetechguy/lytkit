@@ -14,7 +14,6 @@ use lytkit_format::layout::{
     TexSrt, TextBox, UserData, UserDataEntry, UserDataValue, Window, WindowContent, WindowFrame,
     Wrap,
 };
-use lytkit_format::texture::padded_side;
 use lytkit_format::{
     Animation, Endian, FileHeader, FixedName, Font, Layout, RawSection, Rgba, TexCoords, Texture,
     TextureFormat, Vec2, Vec3,
@@ -411,16 +410,17 @@ pub fn animation() -> Animation {
 
 /// A texture of the given format and size, filled with a fixed pattern.
 pub fn texture(format: TextureFormat, width: u16, height: u16) -> Texture {
-    let bits = format.bits_per_pixel().expect("known format");
-    let len = padded_side(width) * padded_side(height) * bits / 8;
-    Texture {
+    let mut texture = Texture {
         header: header(b"CLIM", 0x0202_0000),
         imag_size: 0x10,
         width,
         height,
         format,
-        data: (0..len).map(|i| (i * 37 % 256) as u8).collect(),
-    }
+        data: Vec::new(),
+    };
+    let len = texture.expected_data_size().expect("known format");
+    texture.data = (0..len).map(|i| (i * 37 % 256) as u8).collect();
+    texture
 }
 
 /// A font with an 8x8 glyph sheet and all three character map kinds.

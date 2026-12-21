@@ -7,6 +7,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use lytkit_format::TextureFormat;
+
 use crate::Error;
 
 /// Width and height of one tile, in pixels.
@@ -17,9 +19,11 @@ pub fn padded_side(side: usize) -> usize {
     side.next_power_of_two().max(TILE)
 }
 
-/// The stored size of an image, each side padded with [`padded_side`].
-pub fn padded_size(width: usize, height: usize) -> (usize, usize) {
-    (padded_side(width), padded_side(height))
+/// The stored size of an image in `format`, each side padded with [`padded_side`] and at least
+/// [`TextureFormat::min_side`].
+pub fn padded_size(width: usize, height: usize, format: TextureFormat) -> (usize, usize) {
+    let min = format.min_side();
+    (padded_side(width).max(min), padded_side(height).max(min))
 }
 
 /// The position inside a tile of the pixel at `x`, `y` (each below 8).
@@ -124,11 +128,13 @@ mod tests {
 
     #[test]
     fn padding() {
-        assert_eq!(padded_size(4, 36), (8, 64));
-        assert_eq!(padded_size(2, 2), (8, 8));
-        assert_eq!(padded_size(16, 4), (16, 8));
-        assert_eq!(padded_size(0, 1), (8, 8));
-        assert_eq!(padded_size(257, 1024), (512, 1024));
+        assert_eq!(padded_size(4, 36, TextureFormat::Rgba8), (8, 64));
+        assert_eq!(padded_size(2, 2, TextureFormat::Rgba8), (8, 8));
+        assert_eq!(padded_size(16, 4, TextureFormat::Rgba8), (16, 8));
+        assert_eq!(padded_size(0, 1, TextureFormat::Rgba8), (8, 8));
+        assert_eq!(padded_size(257, 1024, TextureFormat::Rgba8), (512, 1024));
+        assert_eq!(padded_size(8, 32, TextureFormat::Etc1), (16, 32));
+        assert_eq!(padded_size(8, 8, TextureFormat::Etc1A4), (8, 8));
     }
 
     fn pattern(len: usize) -> Vec<u8> {
