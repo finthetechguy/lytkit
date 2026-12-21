@@ -278,15 +278,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_etc_formats() {
-        let png_in = encode_png(&sample(8, 8)).unwrap();
-        assert!(matches!(
-            png_to_bclim(&png_in, Etc1),
-            Err(Error::Texture(lytkit_texture::Error::Format(Etc1)))
-        ));
-        assert!(matches!(
-            png_to_bclim(&png_in, Etc1A4),
-            Err(Error::Texture(lytkit_texture::Error::Format(Etc1A4)))
-        ));
+    fn encodes_and_decodes_etc_formats() {
+        let src = sample(13, 21);
+        let png_in = encode_png(&src).unwrap();
+        for format in [Etc1, Etc1A4] {
+            let bclim = png_to_bclim(&png_in, format).unwrap();
+            let png_out = bclim_to_png(&bclim).unwrap();
+            let decoded = decode_png(&png_out).unwrap();
+            assert_eq!((decoded.width, decoded.height), (13, 21), "{format:?}");
+        }
     }
 }

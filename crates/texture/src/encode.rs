@@ -13,12 +13,7 @@ use crate::decode::{Image, bits_per_pixel};
 use crate::tile::{image_len, padded_size, walk};
 
 /// Encodes `image` into the stored bytes of a texture in `format`.
-///
-/// ETC1 and ETC1A4 are not supported.
 pub fn encode(image: &Image, format: TextureFormat) -> Result<Vec<u8>, Error> {
-    if matches!(format, TextureFormat::Etc1 | TextureFormat::Etc1A4) {
-        return Err(Error::Format(format));
-    }
     let bits = bits_per_pixel(format)?;
     let need = image.width * image.height * 4;
     if image.pixels.len() < need {
@@ -28,10 +23,18 @@ pub fn encode(image: &Image, format: TextureFormat) -> Result<Vec<u8>, Error> {
         });
     }
     let (pw, ph) = padded_size(image.width, image.height);
-    let mut out = vec![0; image_len(pw, ph, bits)];
     if image.width == 0 || image.height == 0 {
-        return Ok(out);
+        return Ok(vec![0; image_len(pw, ph, bits)]);
     }
+    if matches!(format, TextureFormat::Etc1 | TextureFormat::Etc1A4) {
+        return Ok(crate::etc1::encode_from(
+            image,
+            pw,
+            ph,
+            format == TextureFormat::Etc1A4,
+        ));
+    }
+    let mut out = vec![0; image_len(pw, ph, bits)];
     walk(pw, ph, |stored, x, y| {
         let rgba = image.pixel(x.min(image.width - 1), y.min(image.height - 1));
         encode_pixel(&mut out, stored, bits, format, rgba);
@@ -117,7 +120,6 @@ mod tests {
     #[test]
     fn errors() {
         let image = sample(8, 8);
-        assert_eq!(encode(&image, Etc1), Err(Error::Format(Etc1)));
         assert_eq!(encode(&image, Other(20)), Err(Error::Format(Other(20))));
         let short = Image {
             width: 8,
@@ -126,5 +128,7 @@ mod tests {
         };
         assert!(encode(&short, L8).is_err());
         assert_eq!(encode(&Image::new(0, 0), L4).unwrap().len(), 32);
+        assert_eq!(encode(&Image::new(0, 0), Etc1).unwrap().len(), 32);
+        assert_eq!(encode(&Image::new(0, 0), Etc1A4).unwrap().len(), 64);
     }
 }
