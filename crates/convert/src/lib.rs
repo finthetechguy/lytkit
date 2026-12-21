@@ -3,12 +3,14 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+pub mod animation;
 pub mod common;
 pub mod layout;
 pub mod texture;
 
 use std::fmt;
 
+pub use animation::{animation_from_toml, animation_to_toml, bclan_to_toml, toml_to_bclan};
 pub use layout::{bclyt_to_toml, layout_from_toml, layout_to_toml, toml_to_bclyt};
 pub use texture::{
     bclim_to_png, decode_png, encode_png, png_to_bclim, png_to_texture, replace_bclim,
