@@ -12,6 +12,7 @@ repository = "https://github.com/finthetechguy/lytkit"
 
 [workspace.dependencies]
 lytkit-archive = { path = "crates/archive", version = "0.0.0" }
+lytkit-convert = { path = "crates/convert", version = "0.0.0" }
 lytkit-format = { path = "crates/format", version = "0.0.0" }
 lytkit-render = { path = "crates/render", version = "0.0.0" }
 lytkit-runtime = { path = "crates/runtime", version = "0.0.0", default-features = false }

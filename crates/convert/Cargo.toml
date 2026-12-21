@@ -11,6 +11,12 @@ keywords = ["3ds", "bclyt", "layout", "toml", "png"]
 categories = ["game-development", "multimedia::images"]
 
 [dependencies]
+lytkit-format.workspace = true
+lytkit-texture.workspace = true
+png = "0.18"
+
+[dev-dependencies]
+lytkit-testkit.workspace = true
 
 [lints]
 workspace = true
