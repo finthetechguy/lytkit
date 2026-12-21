@@ -115,6 +115,18 @@ pub struct Picture {
     pub extra: Vec<u8>,
 }
 
+impl Picture {
+    /// Sets the corner colours.
+    pub fn set_vertex_colors(&mut self, colors: VertexColors) {
+        self.vertex_colors = colors;
+    }
+
+    /// Sets the material list index.
+    pub fn set_material(&mut self, material: u16) {
+        self.material = material;
+    }
+}
+
 /// Data of a text box.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextBox {
@@ -173,6 +185,37 @@ impl TextBox {
         self.text = units;
         Ok(())
     }
+
+    /// Sets the font list index.
+    pub fn set_font(&mut self, font: u16) {
+        self.font = font;
+    }
+
+    /// Sets the material list index.
+    pub fn set_material(&mut self, material: u16) {
+        self.material = material;
+    }
+
+    /// Sets the top and bottom line colours.
+    pub fn set_colors(&mut self, top: Rgba, bottom: Rgba) {
+        self.top_color = top;
+        self.bottom_color = bottom;
+    }
+
+    /// Sets the glyph width and height.
+    pub fn set_font_size(&mut self, size: Vec2) {
+        self.font_size = size;
+    }
+
+    /// Sets the space between characters.
+    pub fn set_char_space(&mut self, space: f32) {
+        self.char_space = space;
+    }
+
+    /// Sets the space between lines.
+    pub fn set_line_space(&mut self, space: f32) {
+        self.line_space = space;
+    }
 }
 
 /// Data of a window pane.
@@ -204,6 +247,18 @@ pub struct WindowContent {
     pub tex_coords: Vec<TexCoords>,
 }
 
+impl WindowContent {
+    /// Sets the corner colours.
+    pub fn set_vertex_colors(&mut self, colors: VertexColors) {
+        self.vertex_colors = colors;
+    }
+
+    /// Sets the material list index.
+    pub fn set_material(&mut self, material: u16) {
+        self.material = material;
+    }
+}
+
 /// One window frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowFrame {
@@ -224,6 +279,142 @@ impl Pane {
     /// True if children multiply their alpha by this pane's alpha.
     pub fn influences_alpha(&self) -> bool {
         self.flags & 2 != 0
+    }
+
+    /// Sets whether the pane is drawn.
+    pub fn set_visible(&mut self, visible: bool) {
+        if visible {
+            self.flags |= 1;
+        } else {
+            self.flags &= !1;
+        }
+    }
+
+    /// Sets whether children multiply their alpha by this pane's alpha.
+    pub fn set_influences_alpha(&mut self, influences: bool) {
+        if influences {
+            self.flags |= 2;
+        } else {
+            self.flags &= !2;
+        }
+    }
+
+    /// Sets the origin point of the pane.
+    pub fn set_origin(&mut self, origin: u8) {
+        self.origin = origin;
+    }
+
+    /// Sets the pane alpha.
+    pub fn set_alpha(&mut self, alpha: u8) {
+        self.alpha = alpha;
+    }
+
+    /// Sets the scale flags.
+    pub fn set_mag_flags(&mut self, mag_flags: u8) {
+        self.mag_flags = mag_flags;
+    }
+
+    /// Sets the pane name.
+    pub fn set_name(&mut self, name: &str) -> Result<()> {
+        self.name = FixedName::new(name).ok_or_else(|| Error::invalid("invalid pane name", 0))?;
+        Ok(())
+    }
+
+    /// Sets the position relative to the parent.
+    pub fn set_translate(&mut self, translate: Vec3) {
+        self.translate = translate;
+    }
+
+    /// Sets the rotation in degrees around each axis.
+    pub fn set_rotate(&mut self, rotate: Vec3) {
+        self.rotate = rotate;
+    }
+
+    /// Sets the scale.
+    pub fn set_scale(&mut self, scale: Vec2) {
+        self.scale = scale;
+    }
+
+    /// Sets the width and height.
+    pub fn set_size(&mut self, size: Vec2) {
+        self.size = size;
+    }
+
+    /// Sets corner colours on a picture or window pane.
+    pub fn set_vertex_colors(&mut self, colors: VertexColors) -> Result<()> {
+        match &mut self.kind {
+            PaneKind::Picture(p) => p.set_vertex_colors(colors),
+            PaneKind::Window(w) => w.content.set_vertex_colors(colors),
+            _ => return Err(Error::invalid("pane does not have vertex colours", 0)),
+        }
+        Ok(())
+    }
+
+    /// Sets the text on a text box pane.
+    pub fn set_text(&mut self, text: &str) -> Result<()> {
+        match &mut self.kind {
+            PaneKind::Text(t) => t.set_text(text),
+            _ => Err(Error::invalid("pane is not a text box", 0)),
+        }
+    }
+
+    /// Sets the font index on a text box pane.
+    pub fn set_font(&mut self, font: u16) -> Result<()> {
+        match &mut self.kind {
+            PaneKind::Text(t) => {
+                t.set_font(font);
+                Ok(())
+            }
+            _ => Err(Error::invalid("pane is not a text box", 0)),
+        }
+    }
+
+    /// Returns the picture data if this is a picture pane.
+    pub fn as_picture(&self) -> Option<&Picture> {
+        match &self.kind {
+            PaneKind::Picture(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// Returns the picture data for changing if this is a picture pane.
+    pub fn as_picture_mut(&mut self) -> Option<&mut Picture> {
+        match &mut self.kind {
+            PaneKind::Picture(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// Returns the text box data if this is a text box pane.
+    pub fn as_text(&self) -> Option<&TextBox> {
+        match &self.kind {
+            PaneKind::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Returns the text box data for changing if this is a text box pane.
+    pub fn as_text_mut(&mut self) -> Option<&mut TextBox> {
+        match &mut self.kind {
+            PaneKind::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Returns the window data if this is a window pane.
+    pub fn as_window(&self) -> Option<&Window> {
+        match &self.kind {
+            PaneKind::Window(w) => Some(w),
+            _ => None,
+        }
+    }
+
+    /// Returns the window data for changing if this is a window pane.
+    pub fn as_window_mut(&mut self) -> Option<&mut Window> {
+        match &mut self.kind {
+            PaneKind::Window(w) => Some(w),
+            _ => None,
+        }
     }
 
     /// Reads a pane section body.
@@ -540,6 +731,19 @@ impl PaneNode {
     /// The first pane in this tree with `name`.
     pub fn find(&self, name: &str) -> Option<&PaneNode> {
         self.iter().find(|n| n.pane.name == name)
+    }
+
+    /// The first pane in this tree with `name`, for changing.
+    pub fn find_mut(&mut self, name: &str) -> Option<&mut PaneNode> {
+        if self.pane.name == name {
+            return Some(self);
+        }
+        for child in &mut self.children {
+            if let Some(found) = child.find_mut(name) {
+                return Some(found);
+            }
+        }
+        None
     }
 }
 

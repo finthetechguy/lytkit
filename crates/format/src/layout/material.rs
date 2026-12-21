@@ -398,6 +398,53 @@ const FIXED_SIZE: usize = 0x34;
 const KNOWN_FLAGS: u32 = 0x1fff;
 
 impl Material {
+    /// Sets the material name.
+    pub fn set_name(&mut self, name: &str) -> Result<()> {
+        self.name =
+            FixedName::new(name).ok_or_else(|| Error::invalid("invalid material name", 0))?;
+        Ok(())
+    }
+
+    /// Sets the black colour.
+    pub fn set_black(&mut self, color: Rgba) {
+        self.black = color;
+    }
+
+    /// Sets the white colour.
+    pub fn set_white(&mut self, color: Rgba) {
+        self.white = color;
+    }
+
+    /// Sets one of the five TEV constant colours.
+    pub fn set_tev_constant(&mut self, index: usize, color: Rgba) -> Result<()> {
+        let slot = self
+            .tev_constants
+            .get_mut(index)
+            .ok_or_else(|| Error::invalid("TEV constant index out of range", 0))?;
+        *slot = color;
+        Ok(())
+    }
+
+    /// Replaces a texture map at `index`.
+    pub fn set_tex_map(&mut self, index: usize, map: TexMap) -> Result<()> {
+        let slot = self
+            .tex_maps
+            .get_mut(index)
+            .ok_or_else(|| Error::invalid("texture map index out of range", 0))?;
+        *slot = map;
+        Ok(())
+    }
+
+    /// Replaces a texture transform at `index`.
+    pub fn set_tex_srt(&mut self, index: usize, srt: TexSrt) -> Result<()> {
+        let slot = self
+            .tex_srts
+            .get_mut(index)
+            .ok_or_else(|| Error::invalid("texture transform index out of range", 0))?;
+        *slot = srt;
+        Ok(())
+    }
+
     /// Reads one material.
     pub fn read(r: &mut Reader<'_>) -> Result<Self> {
         let name = FixedName::read(r)?;

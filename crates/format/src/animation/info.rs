@@ -97,6 +97,28 @@ pub struct AnimTrack {
     pub keys: Keys,
 }
 
+impl AnimTrack {
+    /// Sets the frame of the key at `index`.
+    pub fn set_key_frame(&mut self, index: usize, frame: f32) -> Result<()> {
+        self.keys.set_frame(index, frame)
+    }
+
+    /// Sets the value of a constant or step key at `index`.
+    pub fn set_step_value(&mut self, index: usize, value: i16) -> Result<()> {
+        self.keys.set_step_value(index, value)
+    }
+
+    /// Sets the value of a Hermite key at `index`.
+    pub fn set_hermite_value(&mut self, index: usize, value: f32) -> Result<()> {
+        self.keys.set_hermite_value(index, value)
+    }
+
+    /// Sets the slope of a Hermite key at `index`.
+    pub fn set_hermite_slope(&mut self, index: usize, slope: f32) -> Result<()> {
+        self.keys.set_hermite_slope(index, slope)
+    }
+}
+
 /// The keys of a track, by curve kind.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Keys {
@@ -128,6 +150,71 @@ impl Keys {
     /// True if there are no keys.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Sets the frame of the key at `index`.
+    pub fn set_frame(&mut self, index: usize, frame: f32) -> Result<()> {
+        match self {
+            Keys::Constant(keys) | Keys::Step(keys) => {
+                let k = keys
+                    .get_mut(index)
+                    .ok_or_else(|| Error::invalid("key index out of range", 0))?;
+                k.frame = frame;
+            }
+            Keys::Hermite(keys) => {
+                let k = keys
+                    .get_mut(index)
+                    .ok_or_else(|| Error::invalid("key index out of range", 0))?;
+                k.frame = frame;
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets the value of a constant or step key at `index`.
+    pub fn set_step_value(&mut self, index: usize, value: i16) -> Result<()> {
+        match self {
+            Keys::Constant(keys) | Keys::Step(keys) => {
+                let k = keys
+                    .get_mut(index)
+                    .ok_or_else(|| Error::invalid("key index out of range", 0))?;
+                k.value = value;
+                Ok(())
+            }
+            Keys::Hermite(_) => Err(Error::invalid("track does not have step keys", 0)),
+        }
+    }
+
+    /// Sets the value of a Hermite key at `index`.
+    pub fn set_hermite_value(&mut self, index: usize, value: f32) -> Result<()> {
+        match self {
+            Keys::Hermite(keys) => {
+                let k = keys
+                    .get_mut(index)
+                    .ok_or_else(|| Error::invalid("key index out of range", 0))?;
+                k.value = value;
+                Ok(())
+            }
+            Keys::Constant(_) | Keys::Step(_) => {
+                Err(Error::invalid("track does not have Hermite keys", 0))
+            }
+        }
+    }
+
+    /// Sets the slope of a Hermite key at `index`.
+    pub fn set_hermite_slope(&mut self, index: usize, slope: f32) -> Result<()> {
+        match self {
+            Keys::Hermite(keys) => {
+                let k = keys
+                    .get_mut(index)
+                    .ok_or_else(|| Error::invalid("key index out of range", 0))?;
+                k.slope = slope;
+                Ok(())
+            }
+            Keys::Constant(_) | Keys::Step(_) => {
+                Err(Error::invalid("track does not have Hermite keys", 0))
+            }
+        }
     }
 }
 

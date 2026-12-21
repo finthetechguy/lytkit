@@ -215,9 +215,32 @@ impl Layout {
         self.panes().find(|n| n.pane.name == name)
     }
 
+    /// The first pane with `name`, for changing.
+    pub fn pane_mut(&mut self, name: &str) -> Option<&mut PaneNode> {
+        self.root_pane_mut()?.find_mut(name)
+    }
+
+    /// The first material with `name`.
+    pub fn material(&self, name: &str) -> Option<&Material> {
+        self.materials().iter().find(|m| m.name == name)
+    }
+
+    /// The first material with `name`, for changing.
+    pub fn material_mut(&mut self, name: &str) -> Option<&mut Material> {
+        self.materials_mut()?.iter_mut().find(|m| m.name == name)
+    }
+
     /// The first group with `name`.
     pub fn group(&self, name: &str) -> Option<&Group> {
         self.root_group()?.find(name)
+    }
+
+    /// The first group with `name`, for changing.
+    pub fn group_mut(&mut self, name: &str) -> Option<&mut Group> {
+        self.blocks.iter_mut().find_map(|b| match b {
+            Block::Groups(v) => v.find_mut(name),
+            _ => None,
+        })
     }
 }
 

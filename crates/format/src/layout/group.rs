@@ -98,6 +98,19 @@ impl GroupNode {
     pub fn find(&self, name: &str) -> Option<&Group> {
         self.iter().map(|n| &n.group).find(|g| g.name == name)
     }
+
+    /// The first group in this tree with `name`, for changing.
+    pub fn find_mut(&mut self, name: &str) -> Option<&mut Group> {
+        if self.group.name == name {
+            return Some(&mut self.group);
+        }
+        for child in &mut self.children {
+            if let Some(found) = child.find_mut(name) {
+                return Some(found);
+            }
+        }
+        None
+    }
 }
 
 fn read_node(sections: &[SectionRef<'_>], pos: &mut usize, depth: usize) -> Result<GroupNode> {
