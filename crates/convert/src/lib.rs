@@ -5,12 +5,14 @@
 
 pub mod animation;
 pub mod common;
+pub mod font;
 pub mod layout;
 pub mod texture;
 
 use std::fmt;
 
 pub use animation::{animation_from_toml, animation_to_toml, bclan_to_toml, toml_to_bclan};
+pub use font::{FontChar, FontExport, bcfnt_to_pngs, font_to_pngs, format_char_list};
 pub use layout::{bclyt_to_toml, layout_from_toml, layout_to_toml, toml_to_bclyt};
 pub use texture::{
     bclim_to_png, decode_png, encode_png, png_to_bclim, png_to_texture, replace_bclim,
@@ -34,6 +36,8 @@ pub enum Error {
     TomlDecode(toml::de::Error),
     /// A TOML value could not be converted back into a binary structure.
     InvalidToml(String),
+    /// A font could not be exported.
+    InvalidFont(String),
     /// Image dimensions do not fit in a texture header.
     InvalidSize {
         /// Width in pixels.
@@ -67,6 +71,7 @@ impl fmt::Display for Error {
             Error::TomlEncode(e) => write!(f, "TOML encode failed: {e}"),
             Error::TomlDecode(e) => write!(f, "TOML decode failed: {e}"),
             Error::InvalidToml(msg) => write!(f, "invalid TOML: {msg}"),
+            Error::InvalidFont(msg) => write!(f, "invalid font: {msg}"),
             Error::InvalidSize { width, height } => {
                 write!(f, "image size {width}x{height} does not fit in u16")
             }

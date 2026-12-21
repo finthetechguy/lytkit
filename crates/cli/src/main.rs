@@ -4,6 +4,7 @@
 
 mod archive;
 mod edit;
+mod font;
 mod info;
 mod render;
 mod textures;
@@ -118,6 +119,14 @@ enum Cmd {
         #[command(subcommand)]
         command: textures::TexturesCmd,
     },
+    /// Export a BCFNT font's glyph sheets as PNGs and a character list with widths.
+    Font {
+        /// The `.bcfnt` font file.
+        file: PathBuf,
+        /// Output directory; created if needed.
+        #[arg(short, long)]
+        out: PathBuf,
+    },
     /// Replace one or more textures inside an archive with PNG images.
     Retexture {
         /// The `.arc` or `*_LZ.bin` archive.
@@ -202,6 +211,7 @@ fn main() -> ExitCode {
             console_rounding,
         }),
         Cmd::Textures { command } => textures::run(command),
+        Cmd::Font { file, out } => font::run(&file, &out),
         Cmd::Retexture {
             archive,
             replacements,

@@ -172,3 +172,41 @@ fn set_text_updates_pane_and_preserves_lz11() {
     let tb = lyt.pane("T_Text").unwrap().pane.as_text().unwrap();
     assert_eq!(tb.text_string(), "Updated text!");
 }
+
+#[test]
+fn font_exports_sheets_and_char_list() {
+    let dir = fixture_dir("font");
+    let mut font = fixtures::font();
+    for block in &mut font.blocks {
+        if let lytkit_format::font::FontBlock::Glyphs(g) = block {
+            g.sheet_size = 0x200;
+            g.data = (0..0x200).map(|i| (i * 13 % 256) as u8).collect();
+        }
+    }
+    let font_path = dir.join("valid_font.bcfnt");
+    fs::write(&font_path, font.write().unwrap()).unwrap();
+    let out_dir = dir.join("font_out");
+    let (ok, stdout, err) = run(&[
+        "font",
+        font_path.to_str().unwrap(),
+        "-o",
+        out_dir.to_str().unwrap(),
+    ]);
+    assert!(ok, "{err}");
+    assert!(stdout.contains("1 sheets and 15 characters"), "{stdout}");
+
+    let sheet_path = out_dir.join("sheet_00.png");
+    assert!(sheet_path.exists());
+    let decoder = png::Decoder::new(std::io::Cursor::new(fs::read(&sheet_path).unwrap()));
+    let reader = decoder.read_info().unwrap();
+    assert_eq!((reader.info().width, reader.info().height), (32, 32));
+
+    let chars = fs::read_to_string(out_dir.join("chars.tsv")).unwrap();
+    let lines: Vec<_> = chars.lines().collect();
+    assert_eq!(lines.len(), 16);
+    assert_eq!(lines[0], "code\tchar\tglyph\tleft\tglyph_width\tchar_width");
+    assert!(lines.contains(&"U+0030\t0\t0\t0\t4\t5"));
+    assert!(lines.contains(&"U+0041\tA\t10\t0\t6\t7"));
+    assert!(lines.contains(&"U+3042\t\u{3042}\t14\t0\t6\t7"));
+    assert!(!chars.contains("U+0043"));
+}
