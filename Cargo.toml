@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "0.0.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -11,13 +11,13 @@ authors = ["The lytkit contributors"]
 repository = "https://github.com/finthetechguy/lytkit"
 
 [workspace.dependencies]
-lytkit-archive = { path = "crates/archive", version = "0.0.0" }
-lytkit-build = { path = "crates/build", version = "0.0.0" }
-lytkit-convert = { path = "crates/convert", version = "0.0.0" }
-lytkit-format = { path = "crates/format", version = "0.0.0" }
-lytkit-render = { path = "crates/render", version = "0.0.0" }
-lytkit-runtime = { path = "crates/runtime", version = "0.0.0", default-features = false }
-lytkit-texture = { path = "crates/texture", version = "0.0.0" }
+lytkit-archive = { path = "crates/archive", version = "1.0.0" }
+lytkit-build = { path = "crates/build", version = "1.0.0" }
+lytkit-convert = { path = "crates/convert", version = "1.0.0" }
+lytkit-format = { path = "crates/format", version = "1.0.0" }
+lytkit-render = { path = "crates/render", version = "1.0.0" }
+lytkit-runtime = { path = "crates/runtime", version = "1.0.0", default-features = false }
+lytkit-texture = { path = "crates/texture", version = "1.0.0" }
 lytkit-testkit = { path = "crates/testkit" }
 
 [workspace.lints.rust]
