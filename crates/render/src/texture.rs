@@ -12,7 +12,7 @@ use lytkit_format::{Texture, TextureFormat};
 use lytkit_runtime::TexMtx;
 use lytkit_texture::{Error, decode, padded_size};
 
-use crate::raster::{Fragment, Gradient};
+use crate::raster::{ColorRounding, Fragment, Gradient};
 
 /// A decoded texture as the GPU samples it.
 ///
@@ -109,6 +109,11 @@ impl TextureImage {
     /// Samples at layout coordinates `uv`, where (0, 0) is the top left of the image and (1, 1) the
     /// bottom right.
     pub fn sample(&self, uv: [f32; 2], wrap: [Wrap; 2], filter: Filter) -> [u8; 4] {
+        self.sample_below(uv, wrap, filter, 0)
+    }
+
+    // `below` is in 1/256 of a texel, and only moves linear filtering.
+    fn sample_below(&self, uv: [f32; 2], wrap: [Wrap; 2], filter: Filter, below: i64) -> [u8; 4] {
         if !uv[0].is_finite() || !uv[1].is_finite() {
             return [0; 4];
         }
@@ -121,8 +126,8 @@ impl TextureImage {
             let row = wrap_index(libm::floorf(y) as i64, self.padded_height, wrap[1]);
             return self.texel(col, self.padded_height - 1 - row);
         }
-        let fx = libm::floorf(x * 256.0 - 128.0) as i64;
-        let fy = libm::floorf(y * 256.0 - 128.0) as i64;
+        let fx = libm::floorf(x * 256.0 - 128.0) as i64 - below;
+        let fy = libm::floorf(y * 256.0 - 128.0) as i64 - below;
         let (ax, ay) = ((fx & 0xff) as u32, (fy & 0xff) as u32);
         let cols = [
             wrap_index(fx >> 8, self.padded_width, wrap[0]),
@@ -207,6 +212,10 @@ impl Sampler {
     /// Samples the texture for a fragment. The magnification filter applies when one texel covers at
     /// least one pixel.
     pub fn sample(&self, frag: &Fragment) -> [u8; 4] {
+        self.sample_rounded(frag, ColorRounding::Nearest)
+    }
+
+    pub(crate) fn sample_rounded(&self, frag: &Fragment, rounding: ColorRounding) -> [u8; 4] {
         let Some(image) = &self.image else {
             return [0; 4];
         };
@@ -223,7 +232,11 @@ impl Sampler {
         } else {
             self.min_filter
         };
-        image.sample(uv, self.wrap, filter)
+        let below = match rounding {
+            ColorRounding::Nearest => 0,
+            ColorRounding::Truncate => 2,
+        };
+        image.sample_below(uv, self.wrap, filter, below)
     }
 }
 
@@ -253,6 +266,34 @@ mod tests {
     use lytkit_texture::{Image, encode};
 
     const CLAMP: [Wrap; 2] = [Wrap::Clamp, Wrap::Clamp];
+
+    #[test]
+    fn console_rounding_reads_lower() {
+        let image = Arc::new(ramp(8, 8));
+        let sampler = Sampler {
+            image: Some(image),
+            wrap: CLAMP,
+            min_filter: Filter::Linear,
+            mag_filter: Filter::Linear,
+            uv_set: 0,
+            matrix: None,
+        };
+        // The centre of the texel in column 2, fifth from the bottom.
+        let frag = Fragment {
+            x: 0,
+            y: 0,
+            color: [0; 4],
+            uv: [[2.5 / 8.0, 3.5 / 8.0]; 3],
+            gradients: [Gradient::default(); 3],
+        };
+        let near = sampler.sample_rounded(&frag, ColorRounding::Nearest);
+        assert_eq!(near, [20, 30, 7, 255]);
+        let console = sampler.sample_rounded(&frag, ColorRounding::Truncate);
+        assert!(
+            console[0] <= near[0] && console[1] >= near[1],
+            "{console:?}"
+        );
+    }
 
     /// An RGBA8 texture of `w` × `h` whose padded texel at (x, y) is (x·10, y·10, 7, 255).
     fn ramp(w: usize, h: usize) -> TextureImage {

@@ -35,7 +35,7 @@ Wrapping happens at the stored size. For a texture whose sides are not powers of
 | Repeat | The image again |
 | Mirror | The image again, every second copy flipped |
 
-The nearest filter takes the pixel that the point is in. The linear filter mixes the four pixels whose centres are around the point. Its weights have 8 bits: the position between two pixels is cut to a multiple of 1/256, counted from the left and from the *bottom* of the stored image.
+The nearest filter takes the pixel that the point is in. The linear filter mixes the four pixels whose centres are around the point. Its weights have 8 bits: the position between two pixels is cut to a multiple of 1/256, counted from the left and from the *bottom* of the stored image. The console reads 2/256 of a pixel lower in both directions.
 
 A material has one filter for enlarged and one for shrunk textures. The texture counts as enlarged when one step on the screen moves by at most one texture pixel, along both axes.
 

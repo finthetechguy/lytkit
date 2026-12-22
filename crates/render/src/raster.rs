@@ -47,13 +47,14 @@ pub struct Fragment {
     pub gradients: [Gradient; 3],
 }
 
-/// How an interpolated vertex colour becomes a byte.
+/// How interpolated values are rounded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ColorRounding {
     /// To the nearest value, as emulators do.
     #[default]
     Nearest,
-    /// Down, as the console does. Shades between vertex colours come out up to one level darker.
+    /// Down, as the console does. Shades between vertex colours come out up to one level darker, and
+    /// linear filtering reads 2/256 of a texel lower along S and T.
     Truncate,
 }
 

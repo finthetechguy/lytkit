@@ -208,7 +208,7 @@ pub struct LytkitRenderOptions {
     pub clear_color: LytkitColor,
     /// Makes every pixel opaque at the end, as a screen shows it.
     pub opaque: bool,
-    /// Rounds vertex colours down as the console does, instead of to the nearest value.
+    /// Rounds colours and texture positions down as the console does, not as emulators do.
     pub console_rounding: bool,
     /// A `LYTKIT_EYE_*` value.
     pub eye: LytkitEye,

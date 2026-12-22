@@ -40,7 +40,7 @@ impl MaterialShader {
         }
     }
 
-    /// The same shader with vertex colours rounded as `rounding` says.
+    /// The same shader with values rounded as `rounding` says.
     pub fn with_color_rounding(self, rounding: ColorRounding) -> MaterialShader {
         MaterialShader { rounding, ..self }
     }
@@ -54,7 +54,7 @@ impl Shader for MaterialShader {
     fn shade(&self, frag: &Fragment, dst: [u8; 4]) -> Option<[u8; 4]> {
         let mut tex = [[0u8; 4]; 3];
         for (slot, sampler) in tex.iter_mut().zip(&self.samplers) {
-            *slot = sampler.sample(frag);
+            *slot = sampler.sample_rounded(frag, self.rounding);
         }
         let out = self.tev.run(frag.color, &tex);
         self.blend

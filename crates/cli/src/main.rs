@@ -166,8 +166,7 @@ enum Cmd {
         /// Outline bounding panes.
         #[arg(long)]
         bounds: bool,
-        /// Round vertex colours down as the console does, in place of to the nearest value as
-        /// emulators do.
+        /// Round colours and texture positions down as the console does, not as emulators do.
         #[arg(long)]
         console_rounding: bool,
     },

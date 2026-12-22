@@ -181,7 +181,7 @@ typedef struct LytkitRenderOptions {
    */
   bool opaque;
   /**
-   * Rounds vertex colours down as the console does, instead of to the nearest value.
+   * Rounds colours and texture positions down as the console does, not as emulators do.
    */
   bool console_rounding;
   /**

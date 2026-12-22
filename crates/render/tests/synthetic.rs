@@ -108,7 +108,7 @@ pub fn renders() -> Vec<(&'static str, Target)> {
 const HASHES: &[(&str, u64)] = &[
     ("stored", 0x0f97_342e_324f_bb25),
     ("default program", 0x004e_f06d_1948_d332),
-    ("truncated colours", 0x99d3_cf2c_b7e3_ea9c),
+    ("truncated colours", 0xa37c_e292_efd1_bacb),
     ("stacked", 0x0a4d_4589_92bc_862f),
     ("posed 0", 0x2bb2_d35d_89ff_92dc),
     ("posed 25", 0xe426_4fec_a32d_c2ee),
