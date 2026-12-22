@@ -66,6 +66,14 @@ impl Shader for MaterialShader {
 /// A font and its decoded glyph sheets.
 type FontSheets = (Arc<Font>, Vec<Option<Arc<TextureImage>>>);
 
+/// Textures and glyph sheets decoded from one set of resources.
+#[derive(Debug, Default)]
+pub(crate) struct Cache {
+    textures: BTreeMap<String, Option<Arc<TextureImage>>>,
+    // Keyed by the font's address; holding the font keeps that address from being reused.
+    sheets: BTreeMap<usize, FontSheets>,
+}
+
 /// Draws layouts, keeping decoded textures between draws.
 #[derive(Debug)]
 pub struct Renderer<'r> {
@@ -75,9 +83,7 @@ pub struct Renderer<'r> {
     /// How vertex colours are rounded; nearest by default.
     pub color_rounding: ColorRounding,
     resources: &'r Resources,
-    textures: BTreeMap<String, Option<Arc<TextureImage>>>,
-    // Keyed by the font's address; holding the font keeps that address from being reused.
-    sheets: BTreeMap<usize, FontSheets>,
+    pub(crate) cache: Cache,
 }
 
 impl<'r> Renderer<'r> {
@@ -87,8 +93,7 @@ impl<'r> Renderer<'r> {
             bounding_outline: None,
             color_rounding: ColorRounding::Nearest,
             resources,
-            textures: BTreeMap::new(),
-            sheets: BTreeMap::new(),
+            cache: Cache::default(),
         }
     }
 
@@ -100,7 +105,7 @@ impl<'r> Renderer<'r> {
     /// A decoded texture, or `None` if it is missing or does not decode.
     pub fn texture(&mut self, name: &str) -> Option<Arc<TextureImage>> {
         let key = name.to_ascii_lowercase();
-        if let Some(t) = self.textures.get(&key) {
+        if let Some(t) = self.cache.textures.get(&key) {
             return t.clone();
         }
         let image = self
@@ -109,14 +114,14 @@ impl<'r> Renderer<'r> {
             .ok()
             .and_then(|t| TextureImage::new(&t).ok())
             .map(Arc::new);
-        self.textures.insert(key, image.clone());
+        self.cache.textures.insert(key, image.clone());
         image
     }
 
     /// A decoded glyph sheet of a font, or `None` if it is missing or does not decode.
     pub fn glyph_sheet(&mut self, font: &Arc<Font>, sheet: usize) -> Option<Arc<TextureImage>> {
         let key = Arc::as_ptr(font) as usize;
-        let entry = self.sheets.entry(key).or_insert_with(|| {
+        let entry = self.cache.sheets.entry(key).or_insert_with(|| {
             let sheets = font.glyphs().map_or(Vec::new(), |g| {
                 (0..usize::from(g.sheet_count))
                     .map(|i| decode_sheet(g, i).map(Arc::new))
@@ -129,16 +134,19 @@ impl<'r> Renderer<'r> {
 
     /// Drops every decoded texture and glyph sheet, so changed files are read again.
     pub fn clear_cache(&mut self) {
-        self.textures.clear();
-        self.sheets.clear();
+        self.cache = Cache::default();
     }
 
     /// Draws `layout` into `target`, using the matrices and alpha from its last
     /// [`Layout::calculate`].
     pub fn render(&mut self, layout: &Layout, target: &mut Target) {
-        if layout.panes().is_empty() {
-            return;
-        }
+        let mut order = Vec::new();
+        add_visible(layout.panes(), 0, &mut order);
+        self.draw_panes(layout, &order, target);
+    }
+
+    /// Draws the given panes without their children, in order.
+    pub(crate) fn draw_panes(&mut self, layout: &Layout, panes: &[usize], target: &mut Target) {
         let mut files = Vec::with_capacity(layout.panes().len());
         if let Some(root) = layout.resource().root_pane() {
             flatten(root, &mut files);
@@ -150,7 +158,9 @@ impl<'r> Renderer<'r> {
             shaders: BTreeMap::new(),
             target,
         };
-        draw.pane(0);
+        for pane in panes.iter().filter_map(|&p| layout.panes().get(p)) {
+            draw.pane(pane);
+        }
     }
 
     /// The shader of a layout's material, from its current state.
@@ -180,6 +190,16 @@ impl<'r> Renderer<'r> {
     }
 }
 
+/// Adds a pane and its descendants in drawing order, leaving out hidden panes with their children.
+fn add_visible(panes: &[Pane], index: usize, out: &mut Vec<usize>) {
+    if let Some(pane) = panes.get(index).filter(|p| p.visible) {
+        out.push(index);
+        for &child in pane.children() {
+            add_visible(panes, child, out);
+        }
+    }
+}
+
 struct Draw<'a, 'r> {
     renderer: &'a mut Renderer<'r>,
     layout: &'a Layout,
@@ -189,13 +209,7 @@ struct Draw<'a, 'r> {
 }
 
 impl Draw<'_, '_> {
-    fn pane(&mut self, index: usize) {
-        let Some(pane) = self.layout.panes().get(index) else {
-            return;
-        };
-        if !pane.visible {
-            return;
-        }
+    fn pane(&mut self, pane: &Pane) {
         if let (PaneType::Bounding, Some(color)) = (pane.kind(), self.renderer.bounding_outline) {
             self.outline(pane, color);
         }
@@ -206,9 +220,6 @@ impl Draw<'_, '_> {
                 PaneType::Text => self.text(pane),
                 _ => {}
             }
-        }
-        for &child in pane.children() {
-            self.pane(child);
         }
     }
 

@@ -7,12 +7,13 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use lytkit_format::animation::Keys;
 use lytkit_format::{Font, Vec2};
-use lytkit_render::{ColorRounding, Scene, Target};
-use lytkit_runtime::{Binding, DarcAccessor, Layout, Resources};
+use lytkit_render::{ColorRounding, Scene, StageRenderer, Target};
+use lytkit_runtime::{Binding, DarcAccessor, Layout, Resources, Stage};
 use lytkit_testkit::{read_png, read_unzipped, require_captures, require_corpus};
 
 /// Where the inputs live.
@@ -642,6 +643,59 @@ pub fn check_hardware(paths: &Paths) -> Vec<String> {
     failures
 }
 
+/// The other settings screen with its buttons attached to the panes of the list. Returns a line for each
+/// region over the limit, and one if attaching gives other pixels than placing by offset.
+pub fn check_attached(paths: &Paths) -> Vec<String> {
+    let load = |name: &str| {
+        let data = std::fs::read(paths.settings.join(name)).expect("archive exists");
+        Rc::new(Resources::new(
+            DarcAccessor::read(&data).expect("archive reads"),
+        ))
+    };
+    let (base, layouts, buttons) = (
+        load("base_LZ.bin"),
+        load("layout_LZ.bin"),
+        load("button_LZ.bin"),
+    );
+    let mut stage = Stage::new();
+    let back = stage.create(&base, "Bg_D_00").expect("layout exists");
+    let page = stage
+        .create(&layouts, "BasicTop_D_00")
+        .expect("layout exists");
+    let front = stage.create(&base, "Base_D_00").expect("layout exists");
+    for (name, pane) in [
+        ("I_User", "N_I_Button_00"),
+        ("I_Date", "N_I_Button_01"),
+        ("I_Touch", "N_I_Button_02"),
+    ] {
+        let button = stage.create(&buttons, name).expect("layout exists");
+        stage.attach_to(button, page, pane).expect("pane exists");
+    }
+    stage.calculate_all();
+    let mut ours = Target::new(320, 240);
+    ours.clear(lytkit_format::Rgba::new(0, 0, 0, 255));
+    let mut renderer = StageRenderer::new();
+    for id in [back, page, front] {
+        renderer.render(&stage, id, &mut ours);
+    }
+    ours.make_opaque();
+
+    let mut failures = Vec::new();
+    let cap = capture(paths, OTHER_BOTTOM.capture);
+    for (_, what, x, y, w, h) in REGIONS.iter().filter(|r| r.0 == "other_bottom") {
+        let (max, mean) = compare(&ours, &cap, *x, *y, *w, *h);
+        if max > MAX_DELTA {
+            failures.push(format!("{what}: max {max}, mean {mean:.3}"));
+        }
+    }
+    let placed = render(paths, &OTHER_BOTTOM, None);
+    let (max, mean) = compare(&ours, placed.pixels(), 0, 0, 320, 240);
+    if max > 0 {
+        failures.push(format!("placed by offset: max {max}, mean {mean:.3}"));
+    }
+    failures
+}
+
 fn paths(corpus: &Path, captures: &Path) -> Paths {
     Paths::new(corpus, captures)
 }
@@ -651,6 +705,14 @@ fn regions_match_captures() {
     let corpus = require_corpus!();
     let captures = require_captures!();
     let failures = check_regions(&paths(&corpus, &captures));
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn attached_scene_matches_capture() {
+    let corpus = require_corpus!();
+    let captures = require_captures!();
+    let failures = check_attached(&paths(&corpus, &captures));
     assert!(failures.is_empty(), "{failures:#?}");
 }
 

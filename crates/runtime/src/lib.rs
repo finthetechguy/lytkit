@@ -46,6 +46,7 @@ pub mod layout;
 pub mod material;
 pub mod math;
 pub mod resources;
+pub mod stage;
 pub mod text;
 
 use alloc::string::String;
@@ -58,6 +59,7 @@ pub use math::Mtx34;
 #[cfg(feature = "std")]
 pub use resources::FolderAccessor;
 pub use resources::{Accessor, DarcAccessor, MultiAccessor, Resources};
+pub use stage::{LayoutId, Stage};
 pub use text::{GlyphQuad, LineAlignment, TextParams, TextState, layout_text};
 
 /// Why a runtime object could not be made.
@@ -74,6 +76,12 @@ pub enum Error {
     },
     /// An animation names groups but the layout has none of them, or a binding names a missing group.
     NoGroup(String),
+    /// The stage has no such layout.
+    NoLayout,
+    /// The layout has no pane of this name.
+    NoPane(String),
+    /// A layout cannot be attached to itself or to a layout attached to it.
+    AttachLoop,
 }
 
 impl fmt::Display for Error {
@@ -83,6 +91,9 @@ impl fmt::Display for Error {
             Error::Parse { name, error } if name.is_empty() => write!(f, "{error}"),
             Error::Parse { name, error } => write!(f, "{name}: {error}"),
             Error::NoGroup(name) => write!(f, "{name}: no group to bind to"),
+            Error::NoLayout => write!(f, "no such layout"),
+            Error::NoPane(name) => write!(f, "{name}: no such pane"),
+            Error::AttachLoop => write!(f, "layouts cannot be attached in a loop"),
         }
     }
 }
