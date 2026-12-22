@@ -78,6 +78,20 @@ enum Cmd {
         #[arg(long)]
         strict_size: bool,
     },
+    /// Edit an archive in place of a full unpack, and report size changes.
+    Patch {
+        /// The `.arc` or `*_LZ.bin` archive.
+        archive: PathBuf,
+        /// Replace a file, as `PATH=file`. Repeat for more.
+        #[arg(long = "replace")]
+        replacements: Vec<String>,
+        /// A `patch.toml` with a list of edits, applied before `--replace`.
+        #[arg(long)]
+        patch: Option<PathBuf>,
+        /// Where to write the patched archive.
+        #[arg(short, long)]
+        out: PathBuf,
+    },
     /// Compress a file as LZ11.
     Compress {
         /// The file to compress.
@@ -207,6 +221,12 @@ fn main() -> ExitCode {
             out,
             strict_size,
         } => project::build(&project, &out, strict_size),
+        Cmd::Patch {
+            archive,
+            replacements,
+            patch,
+            out,
+        } => project::patch(&archive, &replacements, patch.as_deref(), &out),
         Cmd::Compress { input, out } => archive::compress(&input, &out),
         Cmd::Decompress { input, out } => archive::decompress(&input, &out),
         Cmd::Render {

@@ -88,7 +88,6 @@ pub fn build(project: &Path, options: Options) -> Result<Built, Error> {
     darc.version = manifest.archive.format_version;
     darc.root.name = manifest.archive.root.clone();
 
-    let mut changed = Vec::new();
     for entry in &manifest.entries {
         let parts: Vec<&str> = entry.path.split('/').collect();
         let Some((name, dirs)) = parts.split_last() else {
@@ -100,18 +99,14 @@ pub fn build(project: &Path, options: Options) -> Result<Built, Error> {
         }
         let old = old_files.get_mut(&entry.path).and_then(VecDeque::pop_front);
         let data = file_data(dir, entry)?;
-        if old.as_ref().is_none_or(|f| f.data != data) {
-            changed.push(FileSize {
-                path: entry.path.clone(),
-                old: old.as_ref().map(|f| f.data.len()),
-                new: data.len(),
-            });
-        }
         let mut file = old.unwrap_or_else(|| File::new(*name, Vec::new()));
         file.data = data;
         file.align = entry.align;
         dir_at(&mut darc.root, dirs).children.push(Node::File(file));
     }
+
+    let empty = Darc::new();
+    let changed = size_changes(original.as_ref().map_or(&empty, |(d, _)| d), &darc);
 
     if options.strict_size {
         let grew: Vec<_> = changed
@@ -124,15 +119,30 @@ pub fn build(project: &Path, options: Options) -> Result<Built, Error> {
         }
     }
 
-    let fail = |e: lytkit_format::Error| Error::Archive(e.to_string());
-    let raw = darc.write().map_err(fail)?;
     let compression = match manifest.archive.compression {
         CompressionKind::None => Compression::None,
         CompressionKind::Lz11 => Compression::Lz11,
     };
-    // Compressing again can give other bytes, so the original file is used when the contents match.
-    let reused = stored.filter(|s| {
-        let compressed = compression == Compression::Lz11;
+    let (data, unchanged) = finish(&darc, stored.as_deref(), compression)?;
+    Ok(Built {
+        data,
+        darc,
+        changed,
+        unchanged,
+    })
+}
+
+// The archive file for `darc`, using the original file when the contents match.
+pub(crate) fn finish(
+    darc: &Darc,
+    original: Option<&[u8]>,
+    compression: Compression,
+) -> Result<(Vec<u8>, bool), Error> {
+    let fail = |e: lytkit_format::Error| Error::Archive(e.to_string());
+    let raw = darc.write().map_err(fail)?;
+    // Compressing again can give other bytes than the original file.
+    let compressed = compression == Compression::Lz11;
+    let reused = original.filter(|s| {
         lz11::is_lz11(s) == compressed
             && if compressed {
                 lz11::decode(s).is_ok_and(|d| d == raw)
@@ -140,18 +150,30 @@ pub fn build(project: &Path, options: Options) -> Result<Built, Error> {
                 *s == raw
             }
     });
-    let unchanged = reused.is_some();
-    let data = match reused {
-        Some(data) => data,
-        None if compression == Compression::Lz11 => lz11::encode(&raw).map_err(fail)?,
-        None => raw,
-    };
-    Ok(Built {
-        data,
-        darc,
-        changed,
-        unchanged,
+    Ok(match reused {
+        Some(data) => (data.to_vec(), true),
+        None if compressed => (lz11::encode(&raw).map_err(fail)?, false),
+        None => (raw, false),
     })
+}
+
+// Every file of `new` that differs from the file with the same path in `old`.
+pub(crate) fn size_changes(old: &Darc, new: &Darc) -> Vec<FileSize> {
+    let mut before: HashMap<String, VecDeque<&File>> = HashMap::new();
+    for (path, file) in old.files() {
+        before.entry(path).or_default().push_back(file);
+    }
+    new.files()
+        .into_iter()
+        .filter_map(|(path, file)| {
+            let was = before.get_mut(&path).and_then(VecDeque::pop_front);
+            was.is_none_or(|w| w.data != file.data).then(|| FileSize {
+                path,
+                old: was.map(|w| w.data.len()),
+                new: file.data.len(),
+            })
+        })
+        .collect()
 }
 
 fn read_original(dir: &Path, path: &str, expected: Option<&str>) -> Result<Vec<u8>, Error> {

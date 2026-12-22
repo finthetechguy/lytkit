@@ -63,7 +63,7 @@ fn compiles_changed_sources() {
 
     let built = build(&dir, Options::default()).unwrap();
     assert_eq!(built.changed.len(), 1);
-    assert_eq!(built.changed[0].path, path);
+    assert_eq!(built.changed[0].path, path.trim_start_matches("./"));
     let back = Darc::read(&lz11::decode(&built.data).unwrap()).unwrap();
     assert_eq!(back.files().len(), built.darc.files().len());
 }

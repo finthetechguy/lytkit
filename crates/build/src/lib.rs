@@ -3,8 +3,10 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+pub mod edit;
 pub mod manifest;
 pub mod pack;
+pub mod patch;
 pub mod unpack;
 
 use std::fmt;
@@ -14,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 pub use manifest::{ArchiveInfo, Entry, Form, MANIFEST_NAME, Manifest};
 pub use pack::{Built, FileSize, Options, build};
+pub use patch::{Edit, Patch, Patched};
 pub use unpack::{unpack, unpack_file};
 
 /// Why an archive or project operation failed.
@@ -39,6 +42,8 @@ pub enum Error {
         /// The cause.
         message: String,
     },
+    /// An edit could not be applied.
+    Edit(String),
     /// Files grew and strict sizes were asked for.
     Grew(Vec<FileSize>),
 }
@@ -48,7 +53,7 @@ impl fmt::Display for Error {
         match self {
             Error::Io { path, error } => write!(f, "{}: {error}", path.display()),
             Error::Manifest(msg) => write!(f, "invalid project: {msg}"),
-            Error::Archive(msg) => f.write_str(msg),
+            Error::Archive(msg) | Error::Edit(msg) => f.write_str(msg),
             Error::Source { path, message } => write!(f, "{path}: {message}"),
             Error::Grew(files) => {
                 write!(f, "files are larger than the originals:")?;

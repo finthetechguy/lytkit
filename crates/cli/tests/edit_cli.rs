@@ -210,3 +210,23 @@ fn font_exports_sheets_and_char_list() {
     assert!(lines.contains(&"U+3042\t\u{3042}\t14\t0\t6\t7"));
     assert!(!chars.contains("U+0043"));
 }
+
+#[test]
+fn unpack_build_and_patch() {
+    let dir = fixture_dir("project");
+    let archive = path(&dir, "archive_LZ.bin");
+    let project = path(&dir, "project");
+    let (ok, _, err) = run(&["unpack", &archive, "-o", &project]);
+    assert!(ok, "{err}");
+
+    let built = path(&dir, "built_LZ.bin");
+    let (ok, _, err) = run(&["build", &project, "-o", &built, "--strict-size"]);
+    assert!(ok, "{err}");
+    assert_eq!(fs::read(&built).unwrap(), fs::read(&archive).unwrap());
+
+    let patched = path(&dir, "patched_LZ.bin");
+    let (ok, out, err) = run(&["patch", &archive, "-o", &patched]);
+    assert!(ok, "{err}");
+    assert!(out.contains("(+0)"), "{out}");
+    assert_eq!(fs::read(&patched).unwrap(), fs::read(&archive).unwrap());
+}
