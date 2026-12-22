@@ -46,6 +46,6 @@ A new file has no source alignment and gets one from its name:
 | `*.bclim` | `0x80` |
 | Everything else | `0x20` |
 
-The data offset in the header is normally the offset of the first stored file. Some archives give the first multiple of `0x20` after the names instead, even when the first file starts later.
+The data offset in the header is normally the offset of the first stored file. Some archives give the first multiple of `0x20` after the names instead, even when the first file starts later. A writer keeps such an offset only while the first file with data still starts after it.
 
 A writer that keeps the entry order, the name order, the data order, the alignments and the data offset of the source makes the same bytes again.

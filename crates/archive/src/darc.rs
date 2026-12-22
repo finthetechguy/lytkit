@@ -348,9 +348,16 @@ impl Darc {
             offsets[i] = pos;
             pos += f.data.len();
         }
+        let early = table_end.next_multiple_of(0x20);
+        let first_data = files.iter().find(|(_, f)| !f.data.is_empty());
+        // An early offset is only kept while it still sits before the data.
         let data_offset = match files.first() {
-            Some(&(i, f)) if !f.early_data => offsets[i],
-            _ => table_end.next_multiple_of(0x20),
+            Some(&(i, f))
+                if !f.early_data || first_data.is_some_and(|&(d, _)| offsets[d] <= early) =>
+            {
+                offsets[i]
+            }
+            _ => early,
         };
 
         let mut w = Writer::new(self.endian);
@@ -884,6 +891,27 @@ mod tests {
         assert_eq!(align("a.bclyt"), align("c.BCLYT"));
         assert!(align("a.bclyt") < 0x20);
         assert!(align("b.bclim") >= 0x100);
+    }
+
+    #[test]
+    fn rewrites_the_same_after_data_moves_before_an_early_offset() {
+        let mut darc = Darc::new();
+        darc.add("a.bin", vec![1; 3]).unwrap();
+        darc.file_mut("a.bin").unwrap().align = Some(4);
+        let mut bytes = darc.write().unwrap();
+        let word = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+        let table_end = HEADER_SIZE + word(&bytes, 0x14) as usize;
+        let early = table_end.next_multiple_of(0x20) as u32;
+        // The file moves far past the table, further than its alignment explains.
+        let entry = HEADER_SIZE + ENTRY_SIZE + 4;
+        bytes.resize(0x104, 0);
+        bytes.extend_from_slice(&[1; 3]);
+        bytes[entry..entry + 4].copy_from_slice(&0x104u32.to_le_bytes());
+        bytes[0x0c..0x10].copy_from_slice(&0x107u32.to_le_bytes());
+        bytes[0x18..0x1c].copy_from_slice(&early.to_le_bytes());
+        let once = Darc::read(&bytes).unwrap().write().unwrap();
+        let twice = Darc::read(&once).unwrap().write().unwrap();
+        assert_eq!(once, twice);
     }
 
     #[test]
