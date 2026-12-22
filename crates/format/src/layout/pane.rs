@@ -62,6 +62,7 @@ pub struct Pane {
 
 /// The kind of a pane and the data that only that kind has.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum PaneKind {
     /// `pan1`: a pane that only groups and moves its children.
     Null {

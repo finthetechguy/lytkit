@@ -60,6 +60,7 @@ impl Vertical {
 
 /// The kind of a pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PaneType {
     /// Only groups and moves its children.
     Null,
@@ -92,7 +93,7 @@ pub struct Pane {
     /// Shown or hidden. A hidden pane hides its children too.
     pub visible: bool,
     /// Whether this pane's alpha multiplies into its children's.
-    pub influenced_alpha: bool,
+    pub influences_alpha: bool,
     /// Alpha, 255 for opaque.
     pub alpha: u8,
     /// Position relative to the parent.
@@ -126,6 +127,7 @@ impl Pane {
             ),
             PaneKind::Bounding { .. } => (PaneType::Bounding, None, [Rgba::WHITE; 4]),
             PaneKind::Part { .. } => (PaneType::Part, None, [Rgba::WHITE; 4]),
+            _ => (PaneType::Null, None, [Rgba::WHITE; 4]),
         };
         let frame_materials = match &p.kind {
             PaneKind::Window(w) => w
@@ -150,7 +152,7 @@ impl Pane {
             },
             origin: p.origin,
             visible: p.visible(),
-            influenced_alpha: p.influences_alpha(),
+            influences_alpha: p.influences_alpha(),
             alpha: p.alpha,
             translate: p.translate,
             rotate: p.rotate,
@@ -629,7 +631,7 @@ impl Layout {
         pane.global_matrix = parent.mul(&Mtx34::srt(pane.translate, pane.rotate, pane.scale));
         pane.global_alpha = f32::from(pane.alpha) / 255.0 * if influences { alpha } else { 1.0 };
         let (matrix, alpha, influences) =
-            (pane.global_matrix, pane.global_alpha, pane.influenced_alpha);
+            (pane.global_matrix, pane.global_alpha, pane.influences_alpha);
         for i in 0..self.panes[index].children.len() {
             let child = self.panes[index].children[i];
             self.calculate_pane(child, &matrix, alpha, influences);
@@ -736,7 +738,7 @@ mod tests {
             panes[0].rotate = Vec3::default();
             panes[0].scale = Vec2::new(2.0, 2.0);
             panes[0].alpha = 128;
-            panes[0].influenced_alpha = true;
+            panes[0].influences_alpha = true;
             panes[1].rotate = Vec3::default();
         }
         // The fixture layout draws from the centre, so only the offset moves the root.
@@ -755,7 +757,7 @@ mod tests {
         assert_eq!(root.global_alpha(), 128.0 / 255.0);
         assert_eq!(pic.global_alpha(), 1.0 * (128.0 / 255.0));
         // The picture does not pass its alpha on.
-        assert!(!pic.influenced_alpha);
+        assert!(!pic.influences_alpha);
         assert_eq!(lyt.find_pane("B_Hit").unwrap().global_alpha(), 1.0);
     }
 

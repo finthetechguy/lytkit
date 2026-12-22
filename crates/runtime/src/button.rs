@@ -61,6 +61,7 @@ pub enum ButtonState {
 
 /// Something that happened to a button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ButtonEvent {
     /// Touched, or the decide key went down on a focused repeat button.
     Pressed,

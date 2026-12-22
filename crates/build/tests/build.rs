@@ -33,7 +33,7 @@ fn source(manifest: &Manifest, form: Form) -> (String, String) {
 #[test]
 fn an_untouched_project_gives_the_same_file() {
     let (dir, _) = project("same");
-    let built = build(&dir, Options { strict_size: true }).unwrap();
+    let built = build(&dir, Options::default().with_strict_size(true)).unwrap();
     assert!(built.unchanged);
     assert!(built.changed.is_empty());
     assert_eq!(built.data, archive());
@@ -79,7 +79,7 @@ fn strict_size_rejects_a_larger_file() {
     fs::write(dir.join("project.toml"), manifest.to_toml().unwrap()).unwrap();
     assert!(build(&dir, Options::default()).is_ok());
     assert!(matches!(
-        build(&dir, Options { strict_size: true }),
+        build(&dir, Options::default().with_strict_size(true)),
         Err(Error::Grew(_))
     ));
 }

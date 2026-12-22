@@ -16,8 +16,8 @@ fn corpus_unpack_build_identity() {
         let name = a.path.display();
         let _ = fs::remove_dir_all(&out);
         unpack(&a.stored, &out).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let built =
-            build(&out, Options { strict_size: true }).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let built = build(&out, Options::default().with_strict_size(true))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
         let raw = built.darc.write().unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(raw == a.darc, "{name}: the darc differs");
         assert!(built.data == a.stored, "{name}: the file differs");

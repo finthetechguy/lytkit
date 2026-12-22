@@ -394,7 +394,6 @@ impl Animation {
 
     fn advance(&mut self, step: f32) {
         let (min, max) = (self.min_frame, self.max_frame);
-        let span = max - min;
         match self.mode {
             PlayMode::Once => {
                 self.frame += step;
@@ -411,22 +410,10 @@ impl Animation {
                 }
             }
             PlayMode::Loop => {
-                self.frame += step;
-                if span <= 0.0 {
-                    self.frame = min;
-                }
-                while self.frame >= max && span > 0.0 {
-                    self.frame -= span;
-                }
+                self.frame = wrap_down(self.frame + step, min, max);
             }
             PlayMode::LoopReverse => {
-                self.frame -= step;
-                if span <= 0.0 {
-                    self.frame = max;
-                }
-                while self.frame <= min && span > 0.0 {
-                    self.frame += span;
-                }
+                self.frame = wrap_up(self.frame - step, min, max);
             }
             PlayMode::PingPong => {
                 if self.reverse {
@@ -445,6 +432,39 @@ impl Animation {
             }
         }
     }
+}
+
+/// Most spans taken off one at a time, which keeps the rounding of ordinary steps.
+const NEAR_SPANS: f32 = 64.0;
+
+/// Takes whole ranges off `frame` until it is below `max`.
+fn wrap_down(mut frame: f32, min: f32, max: f32) -> f32 {
+    let span = max - min;
+    if span <= 0.0 || !frame.is_finite() {
+        return min;
+    }
+    if frame - max > span * NEAR_SPANS {
+        frame = min + libm::fmodf(frame - min, span);
+    }
+    while frame >= max {
+        frame -= span;
+    }
+    frame
+}
+
+/// Adds whole ranges to `frame` until it is above `min`.
+fn wrap_up(mut frame: f32, min: f32, max: f32) -> f32 {
+    let span = max - min;
+    if span <= 0.0 || !frame.is_finite() {
+        return max;
+    }
+    if min - frame > span * NEAR_SPANS {
+        frame = max - libm::fmodf(max - frame, span);
+    }
+    while frame <= min {
+        frame += span;
+    }
+    frame
 }
 
 fn add_subtree(panes: &[Pane], index: usize, out: &mut Vec<usize>) {
@@ -702,5 +722,24 @@ mod tests {
         let mat = lyt.find_material("P_Picture").unwrap();
         // Pattern 1 names texture_00.bclim, which is index 1 in the layout's list.
         assert_eq!(mat.textures[0], Some(1));
+    }
+
+    #[test]
+    fn huge_steps_wrap_without_hanging() {
+        let mut lyt = layout();
+        let id = lyt
+            .add_animation(file(), "animation", &Binding::default())
+            .unwrap();
+        for mode in [PlayMode::Loop, PlayMode::LoopReverse] {
+            for step in [31.0 * 70.0 + 5.0, 1e9, f32::MAX, f32::INFINITY, f32::NAN] {
+                let anim = lyt.animation_mut(id).unwrap();
+                anim.play_mode(mode);
+                lyt.update(step);
+                let frame = lyt.animation(id).unwrap().frame();
+                assert!((0.0..=31.0).contains(&frame), "{mode:?} {step}: {frame}");
+            }
+        }
+        assert_eq!(wrap_down(31.0 * 70.0 + 5.0, 0.0, 31.0), 5.0);
+        assert_eq!(wrap_up(-31.0 * 70.0 - 5.0, 0.0, 31.0), 26.0);
     }
 }

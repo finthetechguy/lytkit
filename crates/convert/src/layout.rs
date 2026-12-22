@@ -11,12 +11,12 @@ use lytkit_format::layout::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
 use crate::common::{
     Float32, HeaderDoc, NameDoc, RawSectionDoc, TexCoordsDoc, arr_to_rgba, arr_to_vec2,
     arr_to_vec3, hex_bytes, hex_u32, is_false, is_zero_bytes, is_zero_u8, is_zero_u16, is_zero_u32,
     rgba_to_arr, vec2_to_arr, vec3_to_arr,
 };
+use crate::{Error, from_toml, to_toml};
 
 /// Converts a binary layout (`CLYT`) into lossless TOML text.
 pub fn bclyt_to_toml(data: &[u8]) -> Result<String, Error> {
@@ -32,13 +32,13 @@ pub fn toml_to_bclyt(text: &str) -> Result<Vec<u8>, Error> {
 
 /// Converts a [`Layout`] into lossless TOML text.
 pub fn layout_to_toml(layout: &Layout) -> Result<String, Error> {
-    let doc = LayoutDoc::from_layout(layout);
-    Ok(toml::to_string_pretty(&doc)?)
+    let doc = LayoutDoc::from_layout(layout)?;
+    to_toml(&doc)
 }
 
 /// Parses lossless TOML text into a [`Layout`].
 pub fn layout_from_toml(text: &str) -> Result<Layout, Error> {
-    let doc: LayoutDoc = toml::from_str(text)?;
+    let doc: LayoutDoc = from_toml(text)?;
     doc.to_layout()
 }
 
@@ -206,7 +206,7 @@ const CANONICAL_ORDER: &[&str] = &[
 ];
 
 impl LayoutDoc {
-    fn from_layout(layout: &Layout) -> Self {
+    fn from_layout(layout: &Layout) -> Result<Self, Error> {
         let maps = NameMaps::from_layout(layout);
         let mut info = None;
         let mut textures = None;
@@ -264,7 +264,7 @@ impl LayoutDoc {
                     if !panes.is_empty() {
                         non_canonical = true;
                     } else {
-                        flatten_panes(root, None, &maps, &mut panes);
+                        flatten_panes(root, None, &maps, &mut panes)?;
                     }
                     order.push("panes".to_owned());
                 }
@@ -286,6 +286,7 @@ impl LayoutDoc {
                     raw_sections.push(RawSectionDoc::from_raw(v));
                     order.push("raw".to_owned());
                 }
+                _ => return Err(Error::Unsupported("layout section".into())),
             }
         }
 
@@ -293,7 +294,7 @@ impl LayoutDoc {
             non_canonical = true;
         }
 
-        LayoutDoc {
+        Ok(LayoutDoc {
             header: HeaderDoc::from_header(&layout.header),
             block_order: non_canonical.then_some(order),
             info,
@@ -305,7 +306,7 @@ impl LayoutDoc {
             groups,
             user_data,
             raw_sections,
-        }
+        })
     }
 
     fn to_layout(&self) -> Result<Layout, Error> {
@@ -942,7 +943,7 @@ fn flatten_panes(
     parent_idx: Option<usize>,
     maps: &NameMaps,
     out: &mut Vec<PaneDoc>,
-) {
+) -> Result<(), Error> {
     let p = &node.pane;
     let name = NameDoc::from_fixed(&p.name);
     let (parent, parent_index) = match parent_idx {
@@ -1017,6 +1018,7 @@ fn flatten_panes(
                 })
                 .collect(),
         }),
+        _ => return Err(Error::Unsupported("pane kind".into())),
     };
     let my_idx = out.len();
     out.push(PaneDoc {
@@ -1035,8 +1037,9 @@ fn flatten_panes(
         user_data: node.user_data.as_ref().map(UserDataDoc::from_data),
     });
     for child in &node.children {
-        flatten_panes(child, Some(my_idx), maps, out);
+        flatten_panes(child, Some(my_idx), maps, out)?;
     }
+    Ok(())
 }
 
 fn rebuild_panes(docs: &[PaneDoc], maps: &IndexMaps) -> Result<PaneNode, Error> {

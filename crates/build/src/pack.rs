@@ -15,13 +15,23 @@ use crate::{Entry, Error, Form, MANIFEST_NAME, Manifest, hash, read_file};
 
 /// How to build.
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct Options {
     /// Fail when a file is larger than the original.
     pub strict_size: bool,
 }
 
+impl Options {
+    /// The same options with [`Options::strict_size`] set.
+    pub fn with_strict_size(mut self, strict_size: bool) -> Options {
+        self.strict_size = strict_size;
+        self
+    }
+}
+
 /// The size of one file before and after.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FileSize {
     /// Path inside the archive.
     pub path: String,
@@ -48,6 +58,7 @@ impl fmt::Display for FileSize {
 
 /// A built archive.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Built {
     /// The archive file, compressed if the manifest says so.
     pub data: Vec<u8>,

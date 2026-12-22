@@ -9,6 +9,7 @@ use lytkit_format::{Animation, Layout};
 
 /// A broken reference or an unreadable file.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Warning {
     /// Path of the file that holds the reference.
     pub path: String,

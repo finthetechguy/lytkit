@@ -73,6 +73,7 @@ pub use text::{GlyphQuad, LineAlignment, TextParams, TextState, layout_text};
 
 /// Why a runtime object could not be made.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Error {
     /// No file has this name.
     NotFound(String),
@@ -107,4 +108,11 @@ impl fmt::Display for Error {
     }
 }
 
-impl core::error::Error for Error {}
+impl core::error::Error for Error {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Error::Parse { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}

@@ -43,6 +43,7 @@ pub struct Layout {
 
 /// One section, or one tree of sections, of a layout.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Block {
     /// `lyt1`.
     Info(LayoutInfo),

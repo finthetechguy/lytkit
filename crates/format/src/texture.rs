@@ -110,7 +110,7 @@ impl TextureFormat {
 }
 
 /// The stored size of one side: the next power of two, and at least 8.
-pub fn padded_side(side: u16) -> usize {
+fn padded_side(side: u16) -> usize {
     usize::from(side).next_power_of_two().max(8)
 }
 

@@ -138,7 +138,7 @@ impl Stage {
         if let Some(slot) = self.slot_mut(child) {
             slot.parent = Some((parent, anchor));
             if let Some(root) = slot.layout.panes_mut().first_mut() {
-                root.influenced_alpha = true;
+                root.influences_alpha = true;
             }
         }
         if let Some(slot) = self.slot_mut(parent) {
@@ -161,7 +161,7 @@ impl Stage {
             .root_pane()
             .is_some_and(|r| r.pane.influences_alpha());
         if let Some(root) = slot.layout.panes_mut().first_mut() {
-            root.influenced_alpha = influences;
+            root.influences_alpha = influences;
         }
         if let Some(slot) = self.slot_mut(parent) {
             slot.attached.retain(|&c| c != id);
@@ -230,7 +230,7 @@ impl Stage {
         let (matrix, alpha, influences) = start
             .and_then(|(parent, pane)| self.layout(parent)?.panes().get(pane))
             .map_or((Mtx34::IDENTITY, 1.0, false), |p| {
-                (*p.global_matrix(), p.global_alpha(), p.influenced_alpha)
+                (*p.global_matrix(), p.global_alpha(), p.influences_alpha)
             });
         let Some(slot) = self.slot_mut(id) else {
             return;
@@ -346,7 +346,7 @@ mod tests {
             .set_offset(Vec2::new(3.0, 4.0));
         let window = stage.layout_mut(page).unwrap();
         window.find_pane_mut("W_Window").unwrap().alpha = 51;
-        window.find_pane_mut("W_Window").unwrap().influenced_alpha = true;
+        window.find_pane_mut("W_Window").unwrap().influences_alpha = true;
         stage.calculate_all();
         // The window sits at (100, 20), and the attached root at (0, 10) from there, plus the offset.
         assert_eq!(position(&stage, page, "W_Window"), Vec2::new(100.0, 20.0));
@@ -363,7 +363,7 @@ mod tests {
         stage.calculate(button);
         assert_eq!(position(&stage, button, "RootPane"), Vec2::new(3.0, 14.0));
         let root = stage.layout(button).unwrap().root().unwrap();
-        assert!(!root.influenced_alpha);
+        assert!(!root.influences_alpha);
         assert_eq!(root.global_alpha(), 1.0);
     }
 

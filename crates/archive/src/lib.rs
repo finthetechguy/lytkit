@@ -1,5 +1,6 @@
 //! Read and write darc archives and LZ11 data.
 
+#![deny(missing_docs)]
 #![no_std]
 #![forbid(unsafe_code)]
 

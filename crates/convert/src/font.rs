@@ -12,6 +12,7 @@ use crate::texture::encode_png;
 
 /// A character entry exported from a font.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FontChar {
     /// Character code point.
     pub code: u32,
@@ -27,6 +28,7 @@ pub struct FontChar {
 
 /// Decoded glyph sheet PNGs and character metrics for a font.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FontExport {
     /// Each glyph sheet encoded as PNG bytes, in sheet order.
     pub sheets: Vec<Vec<u8>>,

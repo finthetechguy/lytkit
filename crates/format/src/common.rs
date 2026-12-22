@@ -8,6 +8,7 @@ use crate::writer::{Slot, Writer};
 
 /// The console family a file was made for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum Flavor {
     /// 3DS: `C*` magics, little-endian.
     Ctr,
@@ -19,6 +20,7 @@ pub enum Flavor {
 
 /// What a file holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum FileKind {
     /// A layout (`CLYT`, `FLYT`).
     Layout,
@@ -83,6 +85,7 @@ impl FileKind {
 
 /// What [`identify`] found out about a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct FileId {
     /// What the file holds.
     pub kind: FileKind,

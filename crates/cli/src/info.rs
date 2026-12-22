@@ -22,12 +22,14 @@ pub(crate) fn run(path: &Path, as_json: bool) -> Result<(), String> {
             FileKind::Animation => animation(&Animation::read(&input.data).map_err(fail)?),
             FileKind::Texture => texture(&Texture::read(&input.data).map_err(fail)?),
             FileKind::Font => font(&Font::read(&input.data).map_err(fail)?),
+            _ => return Err(format!("{}: file type is not supported", path.display())),
         };
         v["magic"] = json!(String::from_utf8_lossy(&id.kind.magic(id.flavor)));
         v["flavor"] = json!(match id.flavor {
             Flavor::Ctr => "3ds",
             Flavor::Cafe => "wiiu",
             Flavor::Nx => "switch",
+            _ => "unknown",
         });
         v["endian"] = json!(endian(id.endian));
         v["version"] = json!(version_string(id.version));

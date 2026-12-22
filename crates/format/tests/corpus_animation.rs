@@ -23,7 +23,7 @@ fn corpus_animation_identity() {
                         .sum::<usize>()
                 }
                 AnimBlock::Raw(_) => raw += 1,
-                AnimBlock::Tag(_) => {}
+                _ => {}
             }
         }
         let out = anim

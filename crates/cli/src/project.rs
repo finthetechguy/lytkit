@@ -22,7 +22,8 @@ pub(crate) fn unpack(archive: &Path, out: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn build(project: &Path, out: &Path, strict_size: bool) -> Result<(), String> {
-    let built = lytkit_build::build(project, Options { strict_size }).map_err(|e| e.to_string())?;
+    let built = lytkit_build::build(project, Options::default().with_strict_size(strict_size))
+        .map_err(|e| e.to_string())?;
     built.changed.iter().for_each(|s| println!("{s}"));
     warn(&built.darc);
     write(out, &built.data)

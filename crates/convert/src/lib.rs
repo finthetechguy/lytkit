@@ -3,11 +3,11 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
-pub mod animation;
-pub mod common;
-pub mod font;
-pub mod layout;
-pub mod texture;
+mod animation;
+mod common;
+mod font;
+mod layout;
+mod texture;
 
 use std::fmt;
 
@@ -21,19 +21,16 @@ pub use texture::{
 
 /// Why a conversion failed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// A layout or texture container error.
     Format(lytkit_format::Error),
     /// A texture pixel encoding or decoding error.
     Texture(lytkit_texture::Error),
-    /// A PNG decoding error.
-    PngDecode(png::DecodingError),
-    /// A PNG encoding error.
-    PngEncode(png::EncodingError),
-    /// A TOML serialization error.
-    TomlEncode(toml::ser::Error),
-    /// A TOML parsing error.
-    TomlDecode(toml::de::Error),
+    /// PNG data could not be read or written.
+    Png(String),
+    /// TOML text could not be read or written.
+    Toml(String),
     /// A TOML value could not be converted back into a binary structure.
     InvalidToml(String),
     /// A font could not be exported.
@@ -45,13 +42,8 @@ pub enum Error {
         /// Height in pixels.
         height: usize,
     },
-    /// The PNG colour layout is not supported.
-    UnsupportedColor {
-        /// Colour type after decoding transforms.
-        color_type: png::ColorType,
-        /// Bit depth after decoding transforms.
-        bit_depth: png::BitDepth,
-    },
+    /// A file holds something this conversion does not cover.
+    Unsupported(String),
     /// The image buffer is shorter than `width * height * 4`.
     ShortImage {
         /// Bytes needed.
@@ -66,22 +58,14 @@ impl fmt::Display for Error {
         match self {
             Error::Format(e) => write!(f, "{e}"),
             Error::Texture(e) => write!(f, "{e}"),
-            Error::PngDecode(e) => write!(f, "PNG decode failed: {e}"),
-            Error::PngEncode(e) => write!(f, "PNG encode failed: {e}"),
-            Error::TomlEncode(e) => write!(f, "TOML encode failed: {e}"),
-            Error::TomlDecode(e) => write!(f, "TOML decode failed: {e}"),
+            Error::Png(msg) => write!(f, "PNG {msg}"),
+            Error::Toml(msg) => write!(f, "TOML {msg}"),
             Error::InvalidToml(msg) => write!(f, "invalid TOML: {msg}"),
             Error::InvalidFont(msg) => write!(f, "invalid font: {msg}"),
             Error::InvalidSize { width, height } => {
                 write!(f, "image size {width}x{height} does not fit in u16")
             }
-            Error::UnsupportedColor {
-                color_type,
-                bit_depth,
-            } => write!(
-                f,
-                "unsupported PNG colour {color_type:?} with bit depth {bit_depth:?}"
-            ),
+            Error::Unsupported(what) => write!(f, "unsupported {what}"),
             Error::ShortImage { need, have } => {
                 write!(f, "image needs {need} bytes but only {have} were given")
             }
@@ -94,10 +78,6 @@ impl std::error::Error for Error {
         match self {
             Error::Format(e) => Some(e),
             Error::Texture(e) => Some(e),
-            Error::PngDecode(e) => Some(e),
-            Error::PngEncode(e) => Some(e),
-            Error::TomlEncode(e) => Some(e),
-            Error::TomlDecode(e) => Some(e),
             _ => None,
         }
     }
@@ -115,26 +95,12 @@ impl From<lytkit_texture::Error> for Error {
     }
 }
 
-impl From<png::DecodingError> for Error {
-    fn from(e: png::DecodingError) -> Self {
-        Error::PngDecode(e)
-    }
+/// Writes a document as TOML text.
+fn to_toml(doc: &impl serde::Serialize) -> Result<String, Error> {
+    toml::to_string_pretty(doc).map_err(|e| Error::Toml(format!("encode failed: {e}")))
 }
 
-impl From<png::EncodingError> for Error {
-    fn from(e: png::EncodingError) -> Self {
-        Error::PngEncode(e)
-    }
-}
-
-impl From<toml::ser::Error> for Error {
-    fn from(e: toml::ser::Error) -> Self {
-        Error::TomlEncode(e)
-    }
-}
-
-impl From<toml::de::Error> for Error {
-    fn from(e: toml::de::Error) -> Self {
-        Error::TomlDecode(e)
-    }
+/// Parses a document from TOML text.
+fn from_toml<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, Error> {
+    toml::from_str(text).map_err(|e| Error::Toml(format!("decode failed: {e}")))
 }

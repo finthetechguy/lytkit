@@ -21,6 +21,7 @@ pub use tile::{padded_side, padded_size, tile, untile};
 
 /// Why an image could not be converted.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// A side is not a whole number of tiles.
     Size {

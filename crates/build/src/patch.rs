@@ -22,6 +22,7 @@ pub struct Patch {
 /// One edit.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+#[non_exhaustive]
 pub enum Edit {
     /// Replace a whole file.
     Replace {
@@ -63,6 +64,7 @@ pub enum Edit {
 
 /// A patched archive.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Patched {
     /// The archive file.
     pub data: Vec<u8>,

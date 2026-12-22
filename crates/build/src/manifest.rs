@@ -51,6 +51,7 @@ pub struct ArchiveInfo {
 /// Archive kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum ArchiveKind {
     /// A darc archive.
     Darc,
@@ -59,6 +60,7 @@ pub enum ArchiveKind {
 /// Compression kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum CompressionKind {
     /// Not compressed.
     None,
@@ -79,6 +81,7 @@ pub enum ByteOrder {
 /// How an entry is kept in the project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Form {
     /// A directory.
     Dir,

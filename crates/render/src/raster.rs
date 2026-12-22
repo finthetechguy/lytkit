@@ -33,6 +33,7 @@ pub struct Gradient {
 
 /// One pixel that a triangle covers.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Fragment {
     /// Column.
     pub x: usize,

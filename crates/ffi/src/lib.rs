@@ -615,7 +615,7 @@ pub unsafe extern "C" fn lytkit_pane_get(
             vertex_colors: p.vertex_colors().map(from_color),
             alpha: p.alpha,
             visible: p.visible,
-            influences_alpha: p.influenced_alpha,
+            influences_alpha: p.influences_alpha,
         };
         // SAFETY: the caller gives a writable `out`.
         unsafe { put(out, state) }
@@ -643,7 +643,7 @@ pub unsafe extern "C" fn lytkit_pane_set(
         }
         p.alpha = v.alpha;
         p.visible = v.visible;
-        p.influenced_alpha = v.influences_alpha;
+        p.influences_alpha = v.influences_alpha;
         Ok(())
     })
 }
@@ -1159,18 +1159,9 @@ pub unsafe extern "C" fn lytkit_stage_input(
     })
 }
 
-/// Takes the next button event of the last input; returns false when there are no more.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn lytkit_stage_poll_event(
-    stage: *mut LytkitStage,
-    out: *mut LytkitEvent,
-) -> bool {
-    // SAFETY: the caller gives a null or live stage.
-    let next = unsafe { stage.as_mut() }.and_then(|s| s.buttons.poll_event());
-    let Some((button, event)) = next else {
-        return false;
-    };
-    let kind = match event {
+/// The number of an event, or `None` for one that C has no number for.
+fn event_kind(event: ButtonEvent) -> Option<LytkitEventKind> {
+    Some(match event {
         ButtonEvent::Pressed => LYTKIT_EVENT_PRESSED,
         ButtonEvent::Reentered => LYTKIT_EVENT_REENTERED,
         ButtonEvent::SlidOff => LYTKIT_EVENT_SLID_OFF,
@@ -1178,6 +1169,23 @@ pub unsafe extern "C" fn lytkit_stage_poll_event(
         ButtonEvent::Clicked => LYTKIT_EVENT_CLICKED,
         ButtonEvent::Rejected => LYTKIT_EVENT_REJECTED,
         ButtonEvent::Focused => LYTKIT_EVENT_FOCUSED,
+        _ => return None,
+    })
+}
+
+/// Takes the next button event of the last input; returns false when there are no more.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lytkit_stage_poll_event(
+    stage: *mut LytkitStage,
+    out: *mut LytkitEvent,
+) -> bool {
+    // SAFETY: the caller gives a null or live stage.
+    let next = unsafe { stage.as_mut() }.and_then(|s| {
+        std::iter::from_fn(|| s.buttons.poll_event())
+            .find_map(|(button, event)| Some((button, event_kind(event)?)))
+    });
+    let Some((button, kind)) = next else {
+        return false;
     };
     let event = LytkitEvent {
         button: button.to_raw() + 1,

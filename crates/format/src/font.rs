@@ -29,6 +29,7 @@ pub struct Font {
 
 /// One block of a font.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FontBlock {
     /// `FINF`.
     Info(FontInfo),

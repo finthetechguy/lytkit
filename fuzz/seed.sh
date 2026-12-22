@@ -18,3 +18,4 @@ seed clyt layout.bclyt
 seed clan animation.bclan
 seed clim texture_00.bclim texture_05.bclim texture_09.bclim texture_10.bclim texture_12.bclim
 seed cfnt font.bcfnt
+seed stage archive.arc

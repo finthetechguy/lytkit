@@ -1,4 +1,4 @@
-//! Encoding RGBA8 rows into tiled GPU pixels, the inverse of [`crate::decode`].
+//! Encoding RGBA8 rows into tiled GPU pixels, the inverse of [`crate::decode()`].
 //!
 //! Channels are cut to the bits the format keeps. Luminance comes from the red channel. The padding past
 //! the image repeats the last column and the last row.

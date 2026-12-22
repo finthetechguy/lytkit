@@ -3,12 +3,12 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
-pub mod check;
+mod check;
 pub mod edit;
-pub mod manifest;
-pub mod pack;
-pub mod patch;
-pub mod unpack;
+mod manifest;
+mod pack;
+mod patch;
+mod unpack;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -16,13 +16,17 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 pub use check::{Warning, check};
-pub use manifest::{ArchiveInfo, Entry, Form, MANIFEST_NAME, Manifest};
+pub use manifest::{
+    ArchiveInfo, ArchiveKind, ByteOrder, CompressionKind, Entry, Form, MANIFEST_NAME,
+    MANIFEST_VERSION, Manifest,
+};
 pub use pack::{Built, FileSize, Options, build};
 pub use patch::{Edit, Patch, Patched};
 pub use unpack::{unpack, unpack_file};
 
 /// Why an archive or project operation failed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// A file could not be read or written.
     Io {

@@ -44,6 +44,18 @@ pub fn format_from_name(name: &str) -> Option<TextureFormat> {
         .map(|(_, f)| *f)
 }
 
+fn encode_error(e: png::EncodingError) -> Error {
+    Error::Png(format!("encode failed: {e}"))
+}
+
+fn decode_error(e: png::DecodingError) -> Error {
+    Error::Png(format!("decode failed: {e}"))
+}
+
+fn unsupported_color(color: ColorType, depth: BitDepth) -> Error {
+    Error::Unsupported(format!("PNG colour {color:?} with bit depth {depth:?}"))
+}
+
 /// Encodes an RGBA8 image as PNG bytes.
 pub fn encode_png(image: &Image) -> Result<Vec<u8>, Error> {
     let need = image
@@ -73,8 +85,10 @@ pub fn encode_png(image: &Image) -> Result<Vec<u8>, Error> {
         let mut encoder = Encoder::new(&mut out, width, height);
         encoder.set_color(ColorType::Rgba);
         encoder.set_depth(BitDepth::Eight);
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(&image.pixels[..need])?;
+        let mut writer = encoder.write_header().map_err(encode_error)?;
+        writer
+            .write_image_data(&image.pixels[..need])
+            .map_err(encode_error)?;
     }
     Ok(out)
 }
@@ -83,18 +97,15 @@ pub fn encode_png(image: &Image) -> Result<Vec<u8>, Error> {
 pub fn decode_png(data: &[u8]) -> Result<Image, Error> {
     let mut decoder = Decoder::new(Cursor::new(data));
     decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
-    let mut reader = decoder.read_info()?;
+    let mut reader = decoder.read_info().map_err(decode_error)?;
     let buf_len = reader.output_buffer_size().ok_or(Error::InvalidSize {
         width: 0,
         height: 0,
     })?;
     let mut buf = vec![0; buf_len];
-    let info = reader.next_frame(&mut buf)?;
+    let info = reader.next_frame(&mut buf).map_err(decode_error)?;
     if info.bit_depth != BitDepth::Eight {
-        return Err(Error::UnsupportedColor {
-            color_type: info.color_type,
-            bit_depth: info.bit_depth,
-        });
+        return Err(unsupported_color(info.color_type, info.bit_depth));
     }
     let width = info.width as usize;
     let height = info.height as usize;
@@ -114,12 +125,7 @@ pub fn decode_png(data: &[u8]) -> Result<Image, Error> {
             .iter()
             .flat_map(|c| [c[0], c[0], c[0], c[1]])
             .collect(),
-        other => {
-            return Err(Error::UnsupportedColor {
-                color_type: other,
-                bit_depth: info.bit_depth,
-            });
-        }
+        other => return Err(unsupported_color(other, info.bit_depth)),
     };
     Ok(Image {
         width,

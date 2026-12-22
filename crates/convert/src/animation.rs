@@ -7,10 +7,10 @@ use lytkit_format::animation::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
 use crate::common::{
     Float32, HeaderDoc, MagicDoc, NameDoc, RawSectionDoc, is_zero_bytes, is_zero_u8, is_zero_u16,
 };
+use crate::{Error, from_toml, to_toml};
 
 /// Converts a binary animation (`CLAN`) into lossless TOML text.
 pub fn bclan_to_toml(data: &[u8]) -> Result<String, Error> {
@@ -26,13 +26,13 @@ pub fn toml_to_bclan(text: &str) -> Result<Vec<u8>, Error> {
 
 /// Converts an [`Animation`] into lossless TOML text.
 pub fn animation_to_toml(anim: &Animation) -> Result<String, Error> {
-    let doc = AnimationDoc::from_animation(anim);
-    Ok(toml::to_string_pretty(&doc)?)
+    let doc = AnimationDoc::from_animation(anim)?;
+    to_toml(&doc)
 }
 
 /// Parses lossless TOML text into an [`Animation`].
 pub fn animation_from_toml(text: &str) -> Result<Animation, Error> {
-    let doc: AnimationDoc = toml::from_str(text)?;
+    let doc: AnimationDoc = from_toml(text)?;
     doc.to_animation()
 }
 
@@ -52,7 +52,7 @@ struct AnimationDoc {
 }
 
 impl AnimationDoc {
-    fn from_animation(anim: &Animation) -> Self {
+    fn from_animation(anim: &Animation) -> Result<Self, Error> {
         let mut tag = None;
         let mut info = None;
         let mut entries = Vec::new();
@@ -88,6 +88,7 @@ impl AnimationDoc {
                     raw_sections.push(RawSectionDoc::from_raw(v));
                     order.push("raw".to_owned());
                 }
+                _ => return Err(Error::Unsupported("animation section".into())),
             }
         }
 
@@ -95,14 +96,14 @@ impl AnimationDoc {
             non_canonical = true;
         }
 
-        AnimationDoc {
+        Ok(AnimationDoc {
             header: HeaderDoc::from_header(&anim.header),
             block_order: non_canonical.then_some(order),
             tag,
             info,
             entries,
             raw_sections,
-        }
+        })
     }
 
     fn to_animation(&self) -> Result<Animation, Error> {

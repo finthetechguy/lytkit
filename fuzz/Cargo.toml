@@ -11,6 +11,8 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 lytkit-archive = { path = "../crates/archive" }
 lytkit-format = { path = "../crates/format" }
+lytkit-render = { path = "../crates/render" }
+lytkit-runtime = { path = "../crates/runtime" }
 
 # Kept out of the main workspace, since it needs a nightly toolchain.
 [workspace]
@@ -54,6 +56,13 @@ bench = false
 [[bin]]
 name = "cfnt"
 path = "fuzz_targets/cfnt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stage"
+path = "fuzz_targets/stage.rs"
 test = false
 doc = false
 bench = false

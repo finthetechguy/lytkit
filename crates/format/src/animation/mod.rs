@@ -28,6 +28,7 @@ pub struct Animation {
 
 /// One section of an animation.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum AnimBlock {
     /// `pat1`.
     Tag(AnimTag),

@@ -42,6 +42,7 @@ impl LineAlignment {
 
 /// The run-time state of a text box. Its colours are the pane's corner colours.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TextState {
     /// The text as UTF-16 units, without a trailing zero.
     pub text: Vec<u16>,
@@ -129,6 +130,7 @@ pub struct TextParams {
 
 /// A glyph's place in its pane and on its sheet.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct GlyphQuad {
     /// Index of the glyph sheet.
     pub sheet: usize,
@@ -152,6 +154,7 @@ pub struct GlyphQuad {
 
 /// Where a glyph is in a font.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Glyph {
     /// Index of the glyph sheet.
     pub sheet: usize,
