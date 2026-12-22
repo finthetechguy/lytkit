@@ -1,6 +1,37 @@
 //! Play layouts: pane state, animation, text and input.
 //!
 //! The crate has no I/O except [`FolderAccessor`], which needs the `std` feature.
+//!
+//! # Example
+//!
+//! ```
+//! use lytkit_runtime::{Binding, DarcAccessor, Layout, PlayMode, Resources};
+//! # let files = lytkit_testkit::fixtures::all();
+//! # let data = files.iter().find(|(n, _)| n == "archive_LZ.bin").map(|(_, d)| d).unwrap();
+//!
+//! // `data` holds the bytes of an archive.
+//! let resources = Resources::new(DarcAccessor::read(data)?);
+//! let mut layout = Layout::create(&resources, "layout")?;
+//!
+//! // Change panes, text, colours and textures.
+//! layout.find_pane_mut("W_Window").unwrap().visible = false;
+//! layout.find_text_box_mut("T_Text").unwrap().set_text("Ready");
+//! layout.find_material_mut("P_Picture").unwrap().white.a = 128;
+//! layout.set_texture("P_Picture", 0, "texture_00.bclim");
+//!
+//! // Play an animation to its end, one update for each displayed frame.
+//! let show = layout.create_animation(&resources, "animation", &Binding::default())?;
+//! layout.animation_mut(show).unwrap().play_mode(PlayMode::Once);
+//! while !layout.update(1.0).contains(&show) {}
+//! assert_eq!(layout.find_pane("P_Picture").unwrap().translate.x, 100.0);
+//!
+//! // Work out the matrices for drawing and hit tests.
+//! layout.calculate();
+//!
+//! layout.destroy_animation(show);
+//! resources.release_unused();
+//! # Ok::<(), lytkit_runtime::Error>(())
+//! ```
 
 #![deny(missing_docs)]
 #![no_std]
@@ -20,7 +51,7 @@ pub mod text;
 use alloc::string::String;
 use core::fmt;
 
-pub use animation::{Animation, Binding, PlayMode};
+pub use animation::{Animation, AnimationId, Binding, PlayMode};
 pub use layout::{Horizontal, Layout, Pane, PaneType, Vertical, top_left};
 pub use material::{Material, TexMtx};
 pub use math::Mtx34;

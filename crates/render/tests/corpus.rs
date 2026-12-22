@@ -63,7 +63,7 @@ pub fn render_all(root: &Path) -> Report {
                     // The prefix also matches animations of layouts with longer names, which do not bind here.
                     Err(_) => continue,
                 };
-                let player = &mut posed.animations_mut()[i];
+                let player = &mut posed.animation_mut(i).unwrap();
                 let middle = f32::from(player.frame_size()) / 2.0;
                 player.stop();
                 player.set_frame(middle);

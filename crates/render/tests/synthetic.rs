@@ -89,8 +89,8 @@ pub fn renders() -> Vec<(&'static str, Target)> {
         let i = posed
             .add_animation(anim, "animation", &Binding::whole_layout())
             .expect("fixture animation binds");
-        posed.animations_mut()[i].stop();
-        posed.animations_mut()[i].set_frame(frame);
+        posed.animation_mut(i).unwrap().stop();
+        posed.animation_mut(i).unwrap().set_frame(frame);
         posed.update(0.0);
         let name = if frame == 0.0 { "posed 0" } else { "posed 25" };
         draw(

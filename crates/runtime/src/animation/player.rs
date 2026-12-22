@@ -67,11 +67,16 @@ impl Binding {
     }
 }
 
+/// Refers to an animation of one layout, and to nothing once that animation is destroyed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AnimationId(pub(crate) u32);
+
 /// An animation bound to a layout. The layout owns it and plays it in [`crate::Layout::update`].
 ///
 /// Values it applied stay after it stops.
 #[derive(Debug, Clone)]
 pub struct Animation {
+    id: AnimationId,
     resource: Arc<lytkit_format::Animation>,
     name: String,
     groups: Vec<String>,
@@ -102,6 +107,7 @@ impl Animation {
     /// Binds an animation file to a layout. `textures` gives a layout texture index for each name in the
     /// animation's texture list, or `None` where the texture is missing.
     pub(crate) fn bind(
+        id: AnimationId,
         resource: Arc<lytkit_format::Animation>,
         name: &str,
         binding: &Binding,
@@ -188,6 +194,7 @@ impl Animation {
         }
 
         let mut anim = Animation {
+            id,
             name: name.to_string(),
             groups,
             panes,
@@ -208,6 +215,11 @@ impl Animation {
         };
         anim.set_range(anim.default_mode());
         Ok(anim)
+    }
+
+    /// Its handle in the layout that owns it.
+    pub fn id(&self) -> AnimationId {
+        self.id
     }
 
     /// The name it was made with, without the extension.
@@ -478,7 +490,7 @@ mod tests {
         let i = lyt
             .add_animation(file(), "show", &Binding::default())
             .unwrap();
-        let anim = &lyt.animations()[i];
+        let anim = &lyt.animation(i).unwrap();
         assert_eq!(anim.groups(), ["G_Show"]);
         assert_eq!(names(&lyt, anim.panes()), ["P_Picture", "T_Text"]);
         let mats: Vec<&str> = anim
@@ -501,14 +513,17 @@ mod tests {
                 &Binding::default(),
             )
             .unwrap();
-        assert_eq!(lyt.animations()[i].groups(), ["G_Window"]);
-        assert_eq!(names(&lyt, lyt.animations()[i].panes()), ["W_Window"]);
+        assert_eq!(lyt.animation(i).unwrap().groups(), ["G_Window"]);
+        assert_eq!(names(&lyt, lyt.animation(i).unwrap().panes()), ["W_Window"]);
         let err = lyt.add_animation(file_with_groups(&["G_Nope"]), "b", &Binding::default());
         assert!(matches!(err, Err(Error::NoGroup(_))));
         let none = lyt
             .add_animation(file_with_groups(&[]), "c", &Binding::default())
             .unwrap();
-        assert_eq!(lyt.animations()[none].panes().len(), lyt.panes().len());
+        assert_eq!(
+            lyt.animation(none).unwrap().panes().len(),
+            lyt.panes().len()
+        );
         assert!(
             lyt.add_animation(file(), "d", &Binding::group("G_Nope"))
                 .is_err()
@@ -522,14 +537,14 @@ mod tests {
             .add_animation(file(), "d", &Binding::group_with_descendants("G_Show"))
             .unwrap();
         assert_eq!(
-            names(&lyt, lyt.animations()[d].panes()),
+            names(&lyt, lyt.animation(d).unwrap().panes()),
             ["P_Picture", "B_Hit", "T_Text"]
         );
         let w = lyt
             .add_animation(file(), "w", &Binding::whole_layout())
             .unwrap();
-        assert!(lyt.animations()[w].groups().is_empty());
-        assert_eq!(lyt.animations()[w].panes().len(), lyt.panes().len());
+        assert!(lyt.animation(w).unwrap().groups().is_empty());
+        assert_eq!(lyt.animation(w).unwrap().panes().len(), lyt.panes().len());
         let win = lyt
             .add_animation(file(), "win", &Binding::group("G_Window"))
             .unwrap();
@@ -540,7 +555,7 @@ mod tests {
                 want.push(m);
             }
         }
-        assert_eq!(lyt.animations()[win].materials(), want.as_slice());
+        assert_eq!(lyt.animation(win).unwrap().materials(), want.as_slice());
     }
 
     fn played(mode: PlayMode, updates: usize) -> (Layout, Vec<usize>) {
@@ -548,7 +563,7 @@ mod tests {
         let i = lyt
             .add_animation(file(), "show", &Binding::default())
             .unwrap();
-        lyt.animations_mut()[i].play_mode(mode);
+        lyt.animation_mut(i).unwrap().play_mode(mode);
         let mut ended = Vec::new();
         for n in 0..updates {
             if !lyt.update(1.0).is_empty() {
@@ -613,13 +628,13 @@ mod tests {
         let i = lyt
             .add_animation(Arc::new(anim), "loop", &Binding::default())
             .unwrap();
-        assert_eq!(lyt.animations()[i].default_mode(), PlayMode::Loop);
-        lyt.animations_mut()[i].play();
-        assert_eq!(lyt.animations()[i].mode(), PlayMode::Loop);
+        assert_eq!(lyt.animation(i).unwrap().default_mode(), PlayMode::Loop);
+        lyt.animation_mut(i).unwrap().play();
+        assert_eq!(lyt.animation(i).unwrap().mode(), PlayMode::Loop);
         let j = lyt
             .add_animation(file(), "once", &Binding::default())
             .unwrap();
-        assert_eq!(lyt.animations()[j].default_mode(), PlayMode::Once);
+        assert_eq!(lyt.animation(j).unwrap().default_mode(), PlayMode::Once);
     }
 
     #[test]
@@ -631,18 +646,19 @@ mod tests {
         lyt.update(1.0);
         let start = lyt.find_pane("P_Picture").unwrap().translate.x;
         assert_ne!(start, 100.0, "not playing, nothing applied");
-        lyt.animations_mut()[i].set_frame(30.0);
+        lyt.animation_mut(i).unwrap().set_frame(30.0);
         lyt.update(1.0);
         assert_eq!(lyt.find_pane("P_Picture").unwrap().translate.x, 100.0);
         assert_eq!(
-            lyt.animations()[i].frame(),
+            lyt.animation(i).unwrap().frame(),
             30.0,
             "stopped, so it does not move"
         );
         lyt.find_pane_mut("P_Picture").unwrap().translate.x = 5.0;
         lyt.update(1.0);
         assert_eq!(lyt.find_pane("P_Picture").unwrap().translate.x, 5.0);
-        lyt.remove_animation(i);
+        assert!(lyt.destroy_animation(i));
+        assert!(!lyt.destroy_animation(i));
         assert!(lyt.animations().is_empty());
     }
 
@@ -651,16 +667,16 @@ mod tests {
         let mut lyt = layout();
         let a = lyt.add_animation(file(), "a", &Binding::default()).unwrap();
         let b = lyt.add_animation(file(), "b", &Binding::default()).unwrap();
-        lyt.animations_mut()[a].set_frame(0.0);
-        lyt.animations_mut()[b].set_frame(30.0);
+        lyt.animation_mut(a).unwrap().set_frame(0.0);
+        lyt.animation_mut(b).unwrap().set_frame(30.0);
         lyt.update(1.0);
         assert_eq!(lyt.find_pane("P_Picture").unwrap().translate.x, 100.0);
         assert_eq!(lyt.find_animation("b"), Some(b));
 
-        lyt.animations_mut()[a].play_mode(PlayMode::Once);
-        lyt.animations_mut()[a].set_speed(2.5);
+        lyt.animation_mut(a).unwrap().play_mode(PlayMode::Once);
+        lyt.animation_mut(a).unwrap().set_speed(2.5);
         lyt.update(1.0);
-        assert_eq!(lyt.animations()[a].frame(), 2.5);
+        assert_eq!(lyt.animation(a).unwrap().frame(), 2.5);
     }
 
     #[test]
@@ -669,7 +685,7 @@ mod tests {
         let i = lyt
             .add_animation(file(), "show", &Binding::default())
             .unwrap();
-        lyt.animations_mut()[i].set_frame(15.0);
+        lyt.animation_mut(i).unwrap().set_frame(15.0);
         lyt.update(1.0);
         let mat = lyt.find_material("P_Picture").unwrap();
         // Pattern 1 names texture_00.bclim, which is index 1 in the layout's list.

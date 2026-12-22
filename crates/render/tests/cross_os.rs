@@ -43,7 +43,7 @@ fn animated() -> Layout {
             &Binding::whole_layout(),
         )
         .expect("fixture animation binds");
-    layout.animations_mut()[i].stop();
+    layout.animation_mut(i).unwrap().stop();
     layout
 }
 

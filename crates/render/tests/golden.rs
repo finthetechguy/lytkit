@@ -589,8 +589,8 @@ pub fn check_posed_still(paths: &Paths) -> Vec<String> {
         let i = l
             .add_animation(Arc::new(anim), "TopText_U_00_IconLoop", &Binding::default())
             .expect("binds");
-        l.animations_mut()[i].stop();
-        l.animations_mut()[i].set_frame(370.0);
+        l.animation_mut(i).unwrap().stop();
+        l.animation_mut(i).unwrap().set_frame(370.0);
         l.update(0.0);
     });
     let (max, mean) = compare(

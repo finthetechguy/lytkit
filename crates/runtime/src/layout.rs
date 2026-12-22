@@ -8,7 +8,7 @@ use lytkit_format::layout::{PaneKind, PaneNode};
 use lytkit_format::{Rgba, Vec2, Vec3};
 
 use crate::animation::player::Target;
-use crate::animation::{Animation, Binding};
+use crate::animation::{Animation, AnimationId, Binding};
 use crate::material::Material;
 use crate::math::Mtx34;
 use crate::text::{GlyphQuad, TextParams, TextState, layout_text};
@@ -322,6 +322,7 @@ pub struct Layout {
     materials: Vec<Material>,
     textures: Vec<String>,
     animations: Vec<Animation>,
+    next_animation: u32,
     offset: Vec2,
 }
 
@@ -353,6 +354,7 @@ impl Layout {
             materials,
             textures,
             animations: Vec::new(),
+            next_animation: 0,
             offset: Vec2::default(),
         }
     }
@@ -402,6 +404,16 @@ impl Layout {
     /// The first pane called `name`, for changing.
     pub fn find_pane_mut(&mut self, name: &str) -> Option<&mut Pane> {
         self.panes.iter_mut().find(|p| p.name == name)
+    }
+
+    /// The text of the first pane called `name`, or `None` if there is no such pane or it is not a text box.
+    pub fn find_text_box(&self, name: &str) -> Option<&TextState> {
+        self.find_pane(name)?.text()
+    }
+
+    /// The text of the first pane called `name`, for changing.
+    pub fn find_text_box_mut(&mut self, name: &str) -> Option<&mut TextState> {
+        self.find_pane_mut(name)?.text_mut()
     }
 
     /// Every material, in file order.
@@ -455,29 +467,41 @@ impl Layout {
         }
     }
 
+    /// Shows the texture called `name` in map `map` of a material. Returns false if the material has no
+    /// such map.
+    pub fn set_texture(&mut self, material: &str, map: usize, name: &str) -> bool {
+        let Some(index) = self.materials.iter().position(|m| m.name() == material) else {
+            return false;
+        };
+        if map >= self.materials[index].map_count() {
+            return false;
+        }
+        let texture = self.add_texture(name);
+        self.materials[index].textures[map] = Some(texture);
+        true
+    }
+
     /// Loads `<name>.bclan` (the extension is optional) and binds it to this layout.
     ///
-    /// Textures the animation names that `resources` cannot find are skipped when it plays. Returns the
-    /// animation's index in [`Layout::animations`].
+    /// Textures the animation names that `resources` cannot find are skipped when it plays.
     pub fn create_animation(
         &mut self,
         resources: &Resources,
         name: &str,
         binding: &Binding,
-    ) -> Result<usize, Error> {
+    ) -> Result<AnimationId, Error> {
         let base = strip_ext(name, ".bclan");
         let file = resources.animation(&alloc::format!("{base}.bclan"))?;
         self.bind_animation(file, base, binding, |t| resources.texture(t).is_ok())
     }
 
-    /// Binds a parsed animation to this layout, taking every texture it names as present. Returns the
-    /// animation's index in [`Layout::animations`].
+    /// Binds a parsed animation to this layout, taking every texture it names as present.
     pub fn add_animation(
         &mut self,
         file: Arc<lytkit_format::Animation>,
         name: &str,
         binding: &Binding,
-    ) -> Result<usize, Error> {
+    ) -> Result<AnimationId, Error> {
         self.bind_animation(file, name, binding, |_| true)
     }
 
@@ -487,7 +511,7 @@ impl Layout {
         name: &str,
         binding: &Binding,
         exists: impl Fn(&str) -> bool,
-    ) -> Result<usize, Error> {
+    ) -> Result<AnimationId, Error> {
         let names: Vec<String> = file.info().map(|i| i.textures.clone()).unwrap_or_default();
         let textures = names
             .iter()
@@ -501,9 +525,11 @@ impl Layout {
             panes: &self.panes,
             materials: &self.materials,
         };
-        let anim = Animation::bind(file, name, binding, target, textures)?;
+        let id = AnimationId(self.next_animation);
+        let anim = Animation::bind(id, file, name, binding, target, textures)?;
+        self.next_animation += 1;
         self.animations.push(anim);
-        Ok(self.animations.len() - 1)
+        Ok(id)
     }
 
     /// The animations, in the order they were made.
@@ -516,23 +542,38 @@ impl Layout {
         &mut self.animations
     }
 
-    /// Index of the first animation called `name`.
-    pub fn find_animation(&self, name: &str) -> Option<usize> {
-        self.animations.iter().position(|a| a.name() == name)
+    /// An animation, or `None` once it is destroyed.
+    pub fn animation(&self, id: AnimationId) -> Option<&Animation> {
+        self.animations.iter().find(|a| a.id() == id)
     }
 
-    /// Removes an animation; the pose it applied stays. Later animations move down one index.
-    pub fn remove_animation(&mut self, index: usize) -> Option<Animation> {
-        (index < self.animations.len()).then(|| self.animations.remove(index))
+    /// An animation for changing, to play or stop it.
+    pub fn animation_mut(&mut self, id: AnimationId) -> Option<&mut Animation> {
+        self.animations.iter_mut().find(|a| a.id() == id)
+    }
+
+    /// The first animation called `name`.
+    pub fn find_animation(&self, name: &str) -> Option<AnimationId> {
+        self.animations
+            .iter()
+            .find(|a| a.name() == name)
+            .map(Animation::id)
+    }
+
+    /// Destroys an animation; the pose it applied stays. Returns false if it was already destroyed.
+    pub fn destroy_animation(&mut self, id: AnimationId) -> bool {
+        let before = self.animations.len();
+        self.animations.retain(|a| a.id() != id);
+        self.animations.len() != before
     }
 
     /// Applies each animation at its current frame in the order they were made, so later ones win, then
-    /// moves it on by `frames`. Returns the indices of one-shot animations that ended in this update.
-    pub fn update(&mut self, frames: f32) -> Vec<usize> {
+    /// moves it on by `frames`. Returns the one-shot animations that ended in this update.
+    pub fn update(&mut self, frames: f32) -> Vec<AnimationId> {
         let mut finished = Vec::new();
-        for (i, anim) in self.animations.iter_mut().enumerate() {
+        for anim in &mut self.animations {
             if anim.update(frames, &mut self.panes, &mut self.materials) {
-                finished.push(i);
+                finished.push(anim.id());
             }
         }
         finished
@@ -765,6 +806,10 @@ mod tests {
         mat.white = Rgba::new(1, 2, 3, 4);
         assert_eq!(lyt.materials()[1].white, Rgba::new(1, 2, 3, 4));
         assert_ne!(lyt.resource().materials()[1].white, Rgba::new(1, 2, 3, 4));
+        assert!(lyt.set_texture(&name, 1, "swapped.bclim"));
+        assert_eq!(lyt.materials()[1].textures[1], Some(3));
+        assert!(!lyt.set_texture(&name, 2, "swapped.bclim"));
+        assert!(!lyt.set_texture("nope", 0, "swapped.bclim"));
     }
 
     #[test]
@@ -776,9 +821,12 @@ mod tests {
             "Hello, lytkit!"
         );
         assert!(lyt.root().unwrap().text().is_none());
+        assert!(lyt.find_text_box("RootPane").is_none());
+        assert!(lyt.find_text_box("nope").is_none());
         let font = fixtures::font();
         let before = lyt.panes()[t].layout_text(&font).len();
-        lyt.panes_mut()[t].text_mut().unwrap().set_text("0");
+        lyt.find_text_box_mut("T_Text").unwrap().set_text("0");
+        assert_eq!(lyt.find_text_box("T_Text").unwrap().text_string(), "0");
         assert!(lyt.panes()[t].layout_text(&font).len() < before);
         let data = fixtures::all()
             .into_iter()
