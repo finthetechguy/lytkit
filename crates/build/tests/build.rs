@@ -1,0 +1,106 @@
+//! Building synthetic projects.
+
+use std::fs;
+use std::path::PathBuf;
+
+use lytkit_archive::{Darc, lz11};
+use lytkit_build::{Error, Form, Manifest, Options, build, unpack};
+use lytkit_convert::{decode_png, encode_png};
+use lytkit_testkit::fixtures;
+
+fn archive() -> Vec<u8> {
+    fixtures::all()
+        .into_iter()
+        .find(|(n, _)| *n == "archive_LZ.bin")
+        .unwrap()
+        .1
+}
+
+fn project(test: &str) -> (PathBuf, Manifest) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("build")
+        .join(test);
+    let _ = fs::remove_dir_all(&dir);
+    let manifest = unpack(&archive(), &dir).unwrap();
+    (dir, manifest)
+}
+
+fn source(manifest: &Manifest, form: Form) -> (String, String) {
+    let entry = manifest.entries.iter().find(|e| e.form == form).unwrap();
+    (entry.path.clone(), entry.source.clone().unwrap())
+}
+
+#[test]
+fn an_untouched_project_gives_the_same_file() {
+    let (dir, _) = project("same");
+    let built = build(&dir, Options { strict_size: true }).unwrap();
+    assert!(built.unchanged);
+    assert!(built.changed.is_empty());
+    assert_eq!(built.data, archive());
+}
+
+#[test]
+fn builds_without_the_original_archive() {
+    let (dir, mut manifest) = project("no_original");
+    manifest.archive.original = None;
+    manifest.archive.hash = None;
+    fs::write(dir.join("project.toml"), manifest.to_toml().unwrap()).unwrap();
+    let built = build(&dir, Options::default()).unwrap();
+    assert!(!built.unchanged);
+    assert_eq!(
+        lz11::decode(&built.data).unwrap(),
+        lz11::decode(&archive()).unwrap()
+    );
+}
+
+#[test]
+fn compiles_changed_sources() {
+    let (dir, manifest) = project("changed");
+    let (path, png) = source(&manifest, Form::Png);
+    let mut image = decode_png(&fs::read(dir.join(&png)).unwrap()).unwrap();
+    image.pixels.iter_mut().for_each(|p| *p = !*p);
+    fs::write(dir.join(&png), encode_png(&image).unwrap()).unwrap();
+
+    let built = build(&dir, Options::default()).unwrap();
+    assert_eq!(built.changed.len(), 1);
+    assert_eq!(built.changed[0].path, path);
+    let back = Darc::read(&lz11::decode(&built.data).unwrap()).unwrap();
+    assert_eq!(back.files().len(), built.darc.files().len());
+}
+
+#[test]
+fn strict_size_rejects_a_larger_file() {
+    let (dir, mut manifest) = project("strict");
+    manifest
+        .entries
+        .iter_mut()
+        .filter(|e| e.form == Form::Png)
+        .for_each(|e| e.format = Some("rgba8".into()));
+    fs::write(dir.join("project.toml"), manifest.to_toml().unwrap()).unwrap();
+    assert!(build(&dir, Options::default()).is_ok());
+    assert!(matches!(
+        build(&dir, Options { strict_size: true }),
+        Err(Error::Grew(_))
+    ));
+}
+
+#[test]
+fn names_the_file_that_does_not_compile() {
+    let (dir, manifest) = project("broken");
+    let (path, toml) = source(&manifest, Form::Toml);
+    fs::write(dir.join(toml), "not = [").unwrap();
+    let error = build(&dir, Options::default()).unwrap_err().to_string();
+    assert!(error.starts_with(&path), "{error}");
+}
+
+#[test]
+fn a_changed_original_is_an_error() {
+    let (dir, manifest) = project("original");
+    let original = manifest
+        .entries
+        .iter()
+        .find_map(|e| e.original.clone())
+        .unwrap();
+    fs::write(dir.join(original), b"other").unwrap();
+    assert!(build(&dir, Options::default()).is_err());
+}

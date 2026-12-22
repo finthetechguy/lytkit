@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod manifest;
+pub mod pack;
 pub mod unpack;
 
 use std::fmt;
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 pub use manifest::{ArchiveInfo, Entry, Form, MANIFEST_NAME, Manifest};
+pub use pack::{Built, FileSize, Options, build};
 pub use unpack::{unpack, unpack_file};
 
 /// Why an archive or project operation failed.
@@ -28,8 +30,17 @@ pub enum Error {
     Manifest(String),
     /// Files listed in the manifest do not exist.
     Missing(Vec<PathBuf>),
-    /// An archive could not be read, or cannot be kept as a project.
+    /// An archive could not be read or written, or cannot be kept as a project.
     Archive(String),
+    /// A project file could not be turned back into an archive file.
+    Source {
+        /// Path inside the archive.
+        path: String,
+        /// The cause.
+        message: String,
+    },
+    /// Files grew and strict sizes were asked for.
+    Grew(Vec<FileSize>),
 }
 
 impl fmt::Display for Error {
@@ -38,6 +49,11 @@ impl fmt::Display for Error {
             Error::Io { path, error } => write!(f, "{}: {error}", path.display()),
             Error::Manifest(msg) => write!(f, "invalid project: {msg}"),
             Error::Archive(msg) => f.write_str(msg),
+            Error::Source { path, message } => write!(f, "{path}: {message}"),
+            Error::Grew(files) => {
+                write!(f, "files are larger than the originals:")?;
+                files.iter().try_for_each(|s| write!(f, "\n  {s}"))
+            }
             Error::Missing(paths) => {
                 write!(f, "missing project files:")?;
                 paths

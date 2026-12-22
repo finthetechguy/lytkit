@@ -67,6 +67,8 @@ pub struct File {
     pub name: String,
     /// Contents of the file.
     pub data: Vec<u8>,
+    /// Data alignment to write with, in place of the one picked from the name.
+    pub align: Option<u32>,
     // Where the data sat in the source archive, so a rewrite keeps the data order.
     pub(crate) order: u64,
 }
@@ -77,6 +79,7 @@ impl File {
         File {
             name: name.into(),
             data,
+            align: None,
             order: u64::MAX,
         }
     }
@@ -177,6 +180,7 @@ impl Darc {
                 let file = File {
                     name,
                     data: bytes.to_vec(),
+                    align: None,
                     order: u64::from(a),
                 };
                 if let Some((dir, _)) = stack.last_mut() {
@@ -293,7 +297,8 @@ impl Darc {
         let mut pos = table_end;
         for &(i, f) in &files {
             if !f.data.is_empty() {
-                pos = pos.next_multiple_of(data_align(&f.name));
+                let align = f.align.map_or(data_align(&f.name), |a| a.max(1) as usize);
+                pos = pos.next_multiple_of(align);
             }
             offsets[i] = pos;
             pos += f.data.len();
@@ -763,6 +768,17 @@ mod tests {
         let once = Darc::read(&darc.write().unwrap()).unwrap().write().unwrap();
         let twice = Darc::read(&once).unwrap().write().unwrap();
         assert_eq!(once, twice);
+    }
+
+    #[test]
+    fn a_set_alignment_replaces_the_default() {
+        let mut darc = Darc::new();
+        darc.add("a.bin", vec![1]).unwrap();
+        darc.add("b.bin", vec![2; 4]).unwrap();
+        darc.file_mut("b.bin").unwrap().align = Some(0x100);
+        let bytes = darc.write().unwrap();
+        let at = bytes.windows(4).position(|w| w == [2; 4]).unwrap();
+        assert_eq!(at % 0x100, 0);
     }
 
     #[test]

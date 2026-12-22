@@ -67,6 +67,17 @@ enum Cmd {
         #[arg(short, long)]
         out: PathBuf,
     },
+    /// Build an archive from a project written by `unpack`.
+    Build {
+        /// The `project.toml` file or the project folder.
+        project: PathBuf,
+        /// Where to write the archive.
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Fail when a file inside the archive grows.
+        #[arg(long)]
+        strict_size: bool,
+    },
     /// Compress a file as LZ11.
     Compress {
         /// The file to compress.
@@ -191,6 +202,11 @@ fn main() -> ExitCode {
         Cmd::Tree { file, layout, json } => tree::run(&file, layout.as_deref(), json),
         Cmd::Extract { archive, out } => archive::extract(&archive, &out),
         Cmd::Unpack { archive, out } => project::unpack(&archive, &out),
+        Cmd::Build {
+            project,
+            out,
+            strict_size,
+        } => project::build(&project, &out, strict_size),
         Cmd::Compress { input, out } => archive::compress(&input, &out),
         Cmd::Decompress { input, out } => archive::decompress(&input, &out),
         Cmd::Render {

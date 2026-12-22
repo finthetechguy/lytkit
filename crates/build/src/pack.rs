@@ -1,0 +1,258 @@
+//! Building an archive from a project folder.
+
+use std::collections::{HashMap, VecDeque};
+use std::fmt;
+use std::path::Path;
+
+use lytkit_archive::darc::{Dir, File, Node};
+use lytkit_archive::{Compression, Darc, Endian, lz11};
+use lytkit_convert::{format_from_name, png_to_bclim, replace_bclim, toml_to_bclan, toml_to_bclyt};
+use lytkit_format::Texture;
+
+use crate::manifest::{ByteOrder, CompressionKind};
+use crate::unpack::read_darc;
+use crate::{Entry, Error, Form, MANIFEST_NAME, Manifest, hash, read_file};
+
+/// How to build.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Options {
+    /// Fail when a file is larger than the original.
+    pub strict_size: bool,
+}
+
+/// The size of one file before and after.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileSize {
+    /// Path inside the archive.
+    pub path: String,
+    /// Size of the original file, or `None` for a new file.
+    pub old: Option<usize>,
+    /// Size now.
+    pub new: usize,
+}
+
+impl fmt::Display for FileSize {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.old {
+            Some(old) => write!(
+                f,
+                "{}: {old} -> {} bytes ({:+})",
+                self.path,
+                self.new,
+                self.new as i64 - old as i64
+            ),
+            None => write!(f, "{}: {} bytes (new)", self.path, self.new),
+        }
+    }
+}
+
+/// A built archive.
+#[derive(Debug, Clone)]
+pub struct Built {
+    /// The archive file, compressed if the manifest says so.
+    pub data: Vec<u8>,
+    /// The archive before compression.
+    pub darc: Darc,
+    /// Every file that differs from the original.
+    pub changed: Vec<FileSize>,
+    /// True if the original archive file was used as it is.
+    pub unchanged: bool,
+}
+
+/// Builds the archive of the project at `project`, a `project.toml` file or its folder.
+pub fn build(project: &Path, options: Options) -> Result<Built, Error> {
+    let manifest_path = if project.is_dir() {
+        project.join(MANIFEST_NAME)
+    } else {
+        project.to_path_buf()
+    };
+    let manifest = Manifest::load(&manifest_path)?;
+    let dir = manifest_path.parent().unwrap_or(Path::new(""));
+
+    let stored = match &manifest.archive.original {
+        Some(path) => Some(read_original(dir, path, manifest.archive.hash.as_deref())?),
+        None => None,
+    };
+    let original = stored.as_deref().map(read_darc).transpose()?;
+    // Original files by path, so that unchanged data keeps the same place in the archive.
+    let mut old_files: HashMap<String, VecDeque<File>> = HashMap::new();
+    if let Some((darc, _)) = &original {
+        collect(&darc.root, "", &mut old_files);
+    }
+
+    let mut darc = Darc::new();
+    darc.endian = match manifest.archive.byte_order {
+        ByteOrder::Little => Endian::Little,
+        ByteOrder::Big => Endian::Big,
+    };
+    darc.version = manifest.archive.format_version;
+    darc.root.name = manifest.archive.root.clone();
+
+    let mut changed = Vec::new();
+    for entry in &manifest.entries {
+        let parts: Vec<&str> = entry.path.split('/').collect();
+        let Some((name, dirs)) = parts.split_last() else {
+            continue;
+        };
+        if entry.form == Form::Dir {
+            dir_at(&mut darc.root, &parts);
+            continue;
+        }
+        let old = old_files.get_mut(&entry.path).and_then(VecDeque::pop_front);
+        let data = file_data(dir, entry)?;
+        if old.as_ref().is_none_or(|f| f.data != data) {
+            changed.push(FileSize {
+                path: entry.path.clone(),
+                old: old.as_ref().map(|f| f.data.len()),
+                new: data.len(),
+            });
+        }
+        let mut file = old.unwrap_or_else(|| File::new(*name, Vec::new()));
+        file.data = data;
+        file.align = entry.align;
+        dir_at(&mut darc.root, dirs).children.push(Node::File(file));
+    }
+
+    if options.strict_size {
+        let grew: Vec<_> = changed
+            .iter()
+            .filter(|s| s.old.is_some_and(|old| s.new > old))
+            .cloned()
+            .collect();
+        if !grew.is_empty() {
+            return Err(Error::Grew(grew));
+        }
+    }
+
+    let fail = |e: lytkit_format::Error| Error::Archive(e.to_string());
+    let raw = darc.write().map_err(fail)?;
+    let compression = match manifest.archive.compression {
+        CompressionKind::None => Compression::None,
+        CompressionKind::Lz11 => Compression::Lz11,
+    };
+    // Compressing again can give other bytes, so the original file is used when the contents match.
+    let reused = stored.filter(|s| {
+        let compressed = compression == Compression::Lz11;
+        lz11::is_lz11(s) == compressed
+            && if compressed {
+                lz11::decode(s).is_ok_and(|d| d == raw)
+            } else {
+                *s == raw
+            }
+    });
+    let unchanged = reused.is_some();
+    let data = match reused {
+        Some(data) => data,
+        None if compression == Compression::Lz11 => lz11::encode(&raw).map_err(fail)?,
+        None => raw,
+    };
+    Ok(Built {
+        data,
+        darc,
+        changed,
+        unchanged,
+    })
+}
+
+fn read_original(dir: &Path, path: &str, expected: Option<&str>) -> Result<Vec<u8>, Error> {
+    let data = read_file(&dir.join(path))?;
+    if expected.is_some_and(|h| h != hash(&data)) {
+        return Err(Error::Manifest(format!(
+            "`{path}` does not match the recorded hash"
+        )));
+    }
+    Ok(data)
+}
+
+// The bytes of a file: the original when the source is untouched, else the source compiled.
+fn file_data(dir: &Path, entry: &Entry) -> Result<Vec<u8>, Error> {
+    let fail = |message: String| Error::Source {
+        path: entry.path.clone(),
+        message,
+    };
+    let source_path = entry.source.as_deref().unwrap_or_default();
+    let source = read_file(&dir.join(source_path))?;
+    let original = || {
+        entry
+            .original
+            .as_deref()
+            .map(|p| read_original(dir, p, entry.hash.as_deref()))
+            .transpose()
+    };
+    let format = entry
+        .format
+        .as_deref()
+        .map(|n| format_from_name(n).ok_or_else(|| fail(format!("unknown texture format `{n}`"))))
+        .transpose()?;
+
+    if entry.source_hash.as_deref() == Some(hash(&source).as_str())
+        && let Some(data) = original()?
+    {
+        let same_format = format.is_none_or(|f| Texture::read(&data).is_ok_and(|t| t.format == f));
+        if entry.form != Form::Png || same_format {
+            return Ok(data);
+        }
+    }
+
+    match entry.form {
+        Form::Raw => Ok(source),
+        Form::Toml => {
+            let text = String::from_utf8(source)
+                .map_err(|_| fail(format!("`{source_path}` is not UTF-8")))?;
+            let path = entry.path.to_ascii_lowercase();
+            let compiled = if path.ends_with(".bclyt") {
+                toml_to_bclyt(&text)
+            } else if path.ends_with(".bclan") {
+                toml_to_bclan(&text)
+            } else {
+                return Err(fail("only `.bclyt` and `.bclan` files can be TOML".into()));
+            };
+            compiled.map_err(|e| fail(e.to_string()))
+        }
+        Form::Png => match original()? {
+            Some(data) => replace_bclim(&data, &source, format),
+            None => {
+                let format = format.ok_or_else(|| fail("a new texture needs `format`".into()))?;
+                png_to_bclim(&source, format)
+            }
+        }
+        .map_err(|e| fail(e.to_string())),
+        Form::Dir => Err(fail("a directory has no data".into())),
+    }
+}
+
+// The directory named by `parts`, adding any that are missing.
+fn dir_at<'a>(mut dir: &'a mut Dir, parts: &[&str]) -> &'a mut Dir {
+    for part in parts {
+        let found = dir
+            .children
+            .iter()
+            .position(|c| matches!(c, Node::Dir(d) if d.name == *part));
+        let index = found.unwrap_or_else(|| {
+            dir.children.push(Node::Dir(Dir {
+                name: (*part).to_string(),
+                children: Vec::new(),
+            }));
+            dir.children.len() - 1
+        });
+        dir = match &mut dir.children[index] {
+            Node::Dir(d) => d,
+            Node::File(_) => unreachable!("the index names a directory"),
+        };
+    }
+    dir
+}
+
+fn collect(dir: &Dir, prefix: &str, out: &mut HashMap<String, VecDeque<File>>) {
+    for child in &dir.children {
+        let path = if prefix.is_empty() {
+            child.name().to_string()
+        } else {
+            format!("{prefix}/{}", child.name())
+        };
+        match child {
+            Node::Dir(d) => collect(d, &path, out),
+            Node::File(f) => out.entry(path).or_default().push_back(f.clone()),
+        }
+    }
+}
