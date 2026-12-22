@@ -16,6 +16,18 @@ use crate::{Error, Layout, Resources};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LayoutId(u32);
 
+impl LayoutId {
+    /// The number behind the handle, for other languages. Numbers count up from zero.
+    pub const fn to_raw(self) -> u32 {
+        self.0
+    }
+
+    /// The handle for a number from [`LayoutId::to_raw`].
+    pub const fn from_raw(raw: u32) -> LayoutId {
+        LayoutId(raw)
+    }
+}
+
 #[derive(Debug)]
 struct Slot {
     id: LayoutId,

@@ -28,6 +28,25 @@ jobs:
       - if: runner.os == 'Linux'
         run: cargo xtask check-assets
 
+  c-interface:
+    name: C interface (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo xtask c-example
+      - if: runner.os == 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cbindgen
+      - if: runner.os == 'Linux'
+        run: cbindgen crates/ffi --config crates/ffi/cbindgen.toml --output crates/ffi/include/lytkit.h --verify
+
   no-std:
     name: no_std build
     runs-on: ubuntu-latest

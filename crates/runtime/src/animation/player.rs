@@ -71,6 +71,18 @@ impl Binding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AnimationId(pub(crate) u32);
 
+impl AnimationId {
+    /// The number behind the handle, for other languages. Numbers count up from zero.
+    pub const fn to_raw(self) -> u32 {
+        self.0
+    }
+
+    /// The handle for a number from [`AnimationId::to_raw`].
+    pub const fn from_raw(raw: u32) -> AnimationId {
+        AnimationId(raw)
+    }
+}
+
 /// An animation bound to a layout. The layout owns it and plays it in [`crate::Layout::update`].
 ///
 /// Values it applied stay after it stops.

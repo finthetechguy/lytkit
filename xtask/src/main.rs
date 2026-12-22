@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod assets;
+mod c_example;
 mod fixtures;
 
 use std::path::{Path, PathBuf};
@@ -11,10 +12,13 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("c-example") => c_example::run(&workspace_root()),
         Some("check-assets") => assets::run(&workspace_root()),
         Some("fixtures") => fixtures::run(&workspace_root(), &args[1..]),
         _ => {
-            eprintln!("usage: cargo xtask <task>\n\ntasks:\n  check-assets\n  fixtures [--check]");
+            eprintln!(
+                "usage: cargo xtask <task>\n\ntasks:\n  c-example\n  check-assets\n  fixtures [--check]"
+            );
             ExitCode::FAILURE
         }
     }

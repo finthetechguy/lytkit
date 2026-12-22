@@ -136,6 +136,18 @@ pub enum Direction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ButtonId(u32);
 
+impl ButtonId {
+    /// The number behind the handle, for other languages. Numbers count up from zero.
+    pub const fn to_raw(self) -> u32 {
+        self.0
+    }
+
+    /// The handle for a number from [`ButtonId::to_raw`].
+    pub const fn from_raw(raw: u32) -> ButtonId {
+        ButtonId(raw)
+    }
+}
+
 /// The keys that move the focus and decide. Each may hold several keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ButtonKeys {

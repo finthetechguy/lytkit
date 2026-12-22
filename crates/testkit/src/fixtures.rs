@@ -308,6 +308,21 @@ pub fn layout() -> Layout {
     }
 }
 
+/// The bytes of an archive like the fixture one, whose layout has every material on the default colour
+/// program, so that all its panes draw.
+pub fn visible_archive() -> Vec<u8> {
+    let mut layout = layout();
+    for m in layout.materials_mut().expect("fixture materials") {
+        m.tev_stages.clear();
+        m.alpha_compare = None;
+    }
+    let mut files = all();
+    files[0].1 = layout.write().expect("layout fixture writes");
+    archive(&files)
+        .write_container(Compression::Lz11)
+        .expect("archive fixture writes")
+}
+
 fn track(target: u8, keys: Keys) -> AnimTrack {
     AnimTrack {
         index: 0,

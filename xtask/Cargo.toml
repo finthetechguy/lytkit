@@ -8,6 +8,10 @@ license.workspace = true
 publish = false
 
 [dependencies]
+cc = "1"
+lytkit-format.workspace = true
+lytkit-render.workspace = true
+lytkit-runtime.workspace = true
 lytkit-testkit.workspace = true
 sha2 = "0.10"
 
