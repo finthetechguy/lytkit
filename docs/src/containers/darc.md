@@ -37,11 +37,15 @@ The root normally has an empty name, and often holds one folder called `.`, whic
 
 Files do not have to be stored in table order. Each file starts on a multiple of its alignment, counted from the start of the archive, and zero bytes fill the gaps. An empty file takes no space, and its offset is where the next file would go.
 
+The alignment is not stored, and it differs between archives. Files with the same extension share one, so a reader can take the largest power of two, up to `0x1000`, that divides all of their offsets.
+
+A new file has no source alignment and gets one from its name:
+
 | File | Alignment |
 |---|---|
 | `*.bclim` | `0x80` |
 | Everything else | `0x20` |
 
-The data offset in the header is the offset of the first stored file.
+The data offset in the header is normally the offset of the first stored file. Some archives give the first multiple of `0x20` after the names instead, even when the first file starts later.
 
-A writer that keeps the entry order, the name order and the data order of the source makes the same bytes again.
+A writer that keeps the entry order, the name order, the data order, the alignments and the data offset of the source makes the same bytes again.

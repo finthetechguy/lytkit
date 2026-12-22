@@ -5,8 +5,10 @@
 //! its data offset and size.
 //!
 //! Writing keeps the source layout: names in entry order, then the data in the order it had, each file
-//! aligned to 0x80 if it is a `.bclim` texture and to 0x20 otherwise.
+//! with the alignment it had. A new file is aligned to 0x80 if it is a `.bclim` texture and to 0x20
+//! otherwise.
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -20,6 +22,9 @@ pub const HEADER_SIZE: usize = 0x1c;
 
 /// Size of one entry in the table.
 pub const ENTRY_SIZE: usize = 12;
+
+// Largest alignment taken from a source archive.
+const MAX_ALIGN: u32 = 0x1000;
 
 /// A darc archive as a tree of directories and files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,10 +72,13 @@ pub struct File {
     pub name: String,
     /// Contents of the file.
     pub data: Vec<u8>,
-    /// Data alignment to write with, in place of the one picked from the name.
+    /// Data alignment to write with. [`Darc::read`] sets it from the source archive, and `None` picks
+    /// it from the name.
     pub align: Option<u32>,
     // Where the data sat in the source archive, so a rewrite keeps the data order.
     pub(crate) order: u64,
+    // The source data offset was right after the table, before the first file.
+    pub(crate) early_data: bool,
 }
 
 impl File {
@@ -81,6 +89,7 @@ impl File {
             data,
             align: None,
             order: u64::MAX,
+            early_data: false,
         }
     }
 }
@@ -128,6 +137,7 @@ impl Darc {
         }
         let table_offset = r.u32_usize()?;
         let table_len = r.u32_usize()?;
+        let data_offset = r.u32_usize()?;
         let r = r.sub(0, file_size)?;
         let table = r.sub(table_offset, table_len).context("table")?;
         let count = table.peek_u32(8).context("table")? as usize;
@@ -183,6 +193,7 @@ impl Darc {
                     data: bytes.to_vec(),
                     align: None,
                     order: u64::from(a),
+                    early_data: false,
                 };
                 if let Some((dir, _)) = stack.last_mut() {
                     dir.children.push(Node::File(file));
@@ -193,11 +204,14 @@ impl Darc {
         let (root, _) = stack
             .pop()
             .ok_or_else(|| Error::invalid("the table has no root entry", table_offset))?;
-        Ok(Darc {
+        let mut darc = Darc {
             endian,
             version,
             root,
-        })
+        };
+        let table_end = table_offset.saturating_add(table_len);
+        keep_layout(&mut darc.root, table_end, data_offset);
+        Ok(darc)
     }
 
     /// Reads a darc archive that may be wrapped in LZ11 data.
@@ -305,8 +319,8 @@ impl Darc {
             pos += f.data.len();
         }
         let data_offset = match files.first() {
-            Some(&(i, _)) => offsets[i],
-            None => table_end.next_multiple_of(0x20),
+            Some(&(i, f)) if !f.early_data => offsets[i],
+            _ => table_end.next_multiple_of(0x20),
         };
 
         let mut w = Writer::new(self.endian);
@@ -460,12 +474,49 @@ fn flatten<'a>(dir: &'a Dir, index: usize, out: &mut Vec<Entry<'a>>) {
     }
 }
 
+fn extension(name: &str) -> &str {
+    name.rsplit_once('.').map_or("", |(_, e)| e)
+}
+
 fn data_align(name: &str) -> usize {
-    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    let ext = extension(name);
     if ext.eq_ignore_ascii_case("bclim") {
         0x80
     } else {
         0x20
+    }
+}
+
+// Records the alignment of each file type, and where the header said the data starts.
+fn keep_layout(root: &mut Dir, table_end: usize, data_offset: usize) {
+    let mut aligns = BTreeMap::new();
+    let mut first = u64::MAX;
+    visit_files(root, &mut |f| {
+        if !f.data.is_empty() {
+            let align = 1 << f.order.trailing_zeros().min(MAX_ALIGN.trailing_zeros());
+            let kept = aligns
+                .entry(extension(&f.name).to_ascii_lowercase())
+                .or_insert(align);
+            *kept = align.min(*kept);
+            first = first.min(f.order);
+        }
+    });
+    let early_data =
+        data_offset == table_end.next_multiple_of(0x20) && (data_offset as u64) < first;
+    visit_files(root, &mut |f| {
+        f.align = aligns
+            .get(&extension(&f.name).to_ascii_lowercase())
+            .copied();
+        f.early_data = early_data;
+    });
+}
+
+fn visit_files(dir: &mut Dir, visit: &mut impl FnMut(&mut File)) {
+    for child in &mut dir.children {
+        match child {
+            Node::Dir(d) => visit_files(d, visit),
+            Node::File(f) => visit(f),
+        }
     }
 }
 
@@ -780,6 +831,34 @@ mod tests {
         let bytes = darc.write().unwrap();
         let at = bytes.windows(4).position(|w| w == [2; 4]).unwrap();
         assert_eq!(at % 0x100, 0);
+    }
+
+    #[test]
+    fn keeps_the_source_alignment() {
+        let mut darc = Darc::new();
+        for (name, align) in [("a.bclyt", 4), ("b.bclim", 0x100), ("c.BCLYT", 8)] {
+            darc.add(name, vec![1; 3]).unwrap();
+            darc.file_mut(name).unwrap().align = Some(align);
+        }
+        let bytes = darc.write().unwrap();
+        let back = Darc::read(&bytes).unwrap();
+        assert_eq!(back.write().unwrap(), bytes);
+        let align = |name: &str| back.file(name).unwrap().align.unwrap();
+        assert_eq!(align("a.bclyt"), align("c.BCLYT"));
+        assert!(align("a.bclyt") < 0x20);
+        assert!(align("b.bclim") >= 0x100);
+    }
+
+    #[test]
+    fn keeps_an_early_data_offset() {
+        let mut darc = Darc::new();
+        darc.add("a.bin", vec![1; 3]).unwrap();
+        darc.file_mut("a.bin").unwrap().align = Some(0x100);
+        let mut bytes = darc.write().unwrap();
+        let table_len = u32::from_le_bytes(bytes[0x14..0x18].try_into().unwrap()) as usize;
+        let early = (HEADER_SIZE + table_len).next_multiple_of(0x20) as u32;
+        bytes[0x18..0x1c].copy_from_slice(&early.to_le_bytes());
+        assert_eq!(Darc::read(&bytes).unwrap().write().unwrap(), bytes);
     }
 
     #[test]

@@ -112,7 +112,7 @@ pub fn build(project: &Path, options: Options) -> Result<Built, Error> {
         let data = file_data(dir, entry)?;
         let mut file = old.unwrap_or_else(|| File::new(*name, Vec::new()));
         file.data = data;
-        file.align = entry.align;
+        file.align = entry.align.or(file.align);
         dir_at(&mut darc.root, dirs).children.push(Node::File(file));
     }
 

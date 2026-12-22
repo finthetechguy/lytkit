@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use lytkit_archive::darc::{Dir, Node};
+use lytkit_archive::darc::{Dir, File, Node};
 use lytkit_archive::{Darc, Endian, lz11};
 use lytkit_convert::{
     bclan_to_toml, bclim_to_png, bclyt_to_toml, format_name, toml_to_bclan, toml_to_bclyt,
@@ -45,11 +45,12 @@ pub fn unpack(stored: &[u8], out: &Path) -> Result<Manifest, Error> {
     crate::write_file(&out.join(&original), stored)?;
 
     let mut entries = Vec::with_capacity(list.len());
-    for (path, data) in list {
-        let Some(data) = data else {
+    for (path, file) in list {
+        let Some(file) = file else {
             entries.push(Entry::dir(path));
             continue;
         };
+        let data = file.data.as_slice();
         let disk = disk_path(&path)?;
         let converted = convert(&disk, data);
         let source = taken.unique(&converted.name);
@@ -64,7 +65,7 @@ pub fn unpack(stored: &[u8], out: &Path) -> Result<Manifest, Error> {
             source_hash: Some(hash(source_data)),
             original: Some(original),
             hash: Some(hash(data)),
-            align: Some(alignment(&disk)),
+            align: file.align,
             format: converted.format,
         });
     }
@@ -105,20 +106,11 @@ pub(crate) fn read_darc(stored: &[u8]) -> Result<(Darc, bool), Error> {
     Ok((darc.map_err(fail)?, compressed))
 }
 
-/// The data alignment the archive writer uses for a file name.
-pub(crate) fn alignment(name: &str) -> u32 {
-    if name.to_ascii_lowercase().ends_with(".bclim") {
-        0x80
-    } else {
-        0x20
-    }
-}
-
 // Lists directories and files in table order, with every directory name kept in the path.
 fn collect<'a>(
     dir: &'a Dir,
     prefix: &str,
-    out: &mut Vec<(String, Option<&'a [u8]>)>,
+    out: &mut Vec<(String, Option<&'a File>)>,
 ) -> Result<(), Error> {
     for child in &dir.children {
         let name = child.name();
@@ -137,7 +129,7 @@ fn collect<'a>(
                 out.push((path.clone(), None));
                 collect(d, &path, out)?;
             }
-            Node::File(f) => out.push((path, Some(&f.data))),
+            Node::File(f) => out.push((path, Some(f))),
         }
     }
     Ok(())
