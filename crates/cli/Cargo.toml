@@ -13,6 +13,7 @@ categories = ["command-line-utilities", "game-development"]
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 lytkit-archive.workspace = true
+lytkit-build.workspace = true
 lytkit-convert.workspace = true
 lytkit-format.workspace = true
 lytkit-render.workspace = true

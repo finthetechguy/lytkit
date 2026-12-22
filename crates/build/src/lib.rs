@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod manifest;
+pub mod unpack;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 pub use manifest::{ArchiveInfo, Entry, Form, MANIFEST_NAME, Manifest};
+pub use unpack::{unpack, unpack_file};
 
 /// Why an archive or project operation failed.
 #[derive(Debug)]
@@ -26,6 +28,8 @@ pub enum Error {
     Manifest(String),
     /// Files listed in the manifest do not exist.
     Missing(Vec<PathBuf>),
+    /// An archive could not be read, or cannot be kept as a project.
+    Archive(String),
 }
 
 impl fmt::Display for Error {
@@ -33,6 +37,7 @@ impl fmt::Display for Error {
         match self {
             Error::Io { path, error } => write!(f, "{}: {error}", path.display()),
             Error::Manifest(msg) => write!(f, "invalid project: {msg}"),
+            Error::Archive(msg) => f.write_str(msg),
             Error::Missing(paths) => {
                 write!(f, "missing project files:")?;
                 paths
@@ -57,6 +62,17 @@ pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, Error> {
         path: path.to_path_buf(),
         error,
     })
+}
+
+pub(crate) fn write_file(path: &Path, data: &[u8]) -> Result<(), Error> {
+    let fail = |error| Error::Io {
+        path: path.to_path_buf(),
+        error,
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(fail)?;
+    }
+    std::fs::write(path, data).map_err(fail)
 }
 
 /// The SHA-256 of `data` as lowercase hex.

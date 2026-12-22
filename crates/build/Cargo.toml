@@ -11,9 +11,15 @@ keywords = ["3ds", "layout", "darc", "romfs", "modding"]
 categories = ["game-development"]
 
 [dependencies]
+lytkit-archive.workspace = true
+lytkit-convert.workspace = true
+lytkit-format.workspace = true
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 toml = "0.8"
+
+[dev-dependencies]
+lytkit-testkit.workspace = true
 
 [lints]
 workspace = true

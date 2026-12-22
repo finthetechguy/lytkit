@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use clap::Subcommand;
-use lytkit_convert::{bclim_to_png, png_to_bclim};
+use lytkit_convert::{bclim_to_png, format_from_name, png_to_bclim};
 use lytkit_format::{Texture, TextureFormat};
 
 use crate::Input;
@@ -116,21 +116,5 @@ pub(crate) fn is_bclim(name: &str) -> bool {
 }
 
 pub(crate) fn parse_format(s: &str) -> Result<TextureFormat, String> {
-    match s.to_ascii_lowercase().as_str() {
-        "l8" => Ok(TextureFormat::L8),
-        "a8" => Ok(TextureFormat::A8),
-        "la4" => Ok(TextureFormat::La4),
-        "la8" => Ok(TextureFormat::La8),
-        "hilo8" => Ok(TextureFormat::HiLo8),
-        "rgb565" => Ok(TextureFormat::Rgb565),
-        "rgb8" => Ok(TextureFormat::Rgb8),
-        "rgba5551" => Ok(TextureFormat::Rgba5551),
-        "rgba4" => Ok(TextureFormat::Rgba4),
-        "rgba8" => Ok(TextureFormat::Rgba8),
-        "l4" => Ok(TextureFormat::L4),
-        "a4" => Ok(TextureFormat::A4),
-        "etc1" => Ok(TextureFormat::Etc1),
-        "etc1a4" => Ok(TextureFormat::Etc1A4),
-        _ => Err(format!("unknown texture format `{s}`")),
-    }
+    format_from_name(s).ok_or_else(|| format!("unknown texture format `{s}`"))
 }

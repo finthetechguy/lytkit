@@ -6,6 +6,7 @@ mod archive;
 mod edit;
 mod font;
 mod info;
+mod project;
 mod render;
 mod textures;
 mod tree;
@@ -55,6 +56,14 @@ enum Cmd {
         /// The `.arc` or `*_LZ.bin` archive.
         archive: PathBuf,
         /// Folder to write into; created if needed.
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// Write an archive as an editable project: TOML layouts and animations, PNG textures.
+    Unpack {
+        /// The `.arc` or `*_LZ.bin` archive.
+        archive: PathBuf,
+        /// Project folder to write; must be new or empty.
         #[arg(short, long)]
         out: PathBuf,
     },
@@ -181,6 +190,7 @@ fn main() -> ExitCode {
         Cmd::List { archive } => archive::list(&archive),
         Cmd::Tree { file, layout, json } => tree::run(&file, layout.as_deref(), json),
         Cmd::Extract { archive, out } => archive::extract(&archive, &out),
+        Cmd::Unpack { archive, out } => project::unpack(&archive, &out),
         Cmd::Compress { input, out } => archive::compress(&input, &out),
         Cmd::Decompress { input, out } => archive::decompress(&input, &out),
         Cmd::Render {

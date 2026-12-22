@@ -11,6 +11,39 @@ use crate::Error;
 const DEFAULT_CLIM_VERSION: u32 = 0x0202_0000;
 const DEFAULT_IMAG_SIZE: u32 = 0x10;
 
+const FORMAT_NAMES: [(&str, TextureFormat); 14] = [
+    ("l8", TextureFormat::L8),
+    ("a8", TextureFormat::A8),
+    ("la4", TextureFormat::La4),
+    ("la8", TextureFormat::La8),
+    ("hilo8", TextureFormat::HiLo8),
+    ("rgb565", TextureFormat::Rgb565),
+    ("rgb8", TextureFormat::Rgb8),
+    ("rgba5551", TextureFormat::Rgba5551),
+    ("rgba4", TextureFormat::Rgba4),
+    ("rgba8", TextureFormat::Rgba8),
+    ("l4", TextureFormat::L4),
+    ("a4", TextureFormat::A4),
+    ("etc1", TextureFormat::Etc1),
+    ("etc1a4", TextureFormat::Etc1A4),
+];
+
+/// The lowercase name of a texture format, or `None` for an unknown value.
+pub fn format_name(format: TextureFormat) -> Option<&'static str> {
+    FORMAT_NAMES
+        .iter()
+        .find(|(_, f)| *f == format)
+        .map(|(n, _)| *n)
+}
+
+/// The texture format with this name, ignoring case.
+pub fn format_from_name(name: &str) -> Option<TextureFormat> {
+    FORMAT_NAMES
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, f)| *f)
+}
+
 /// Encodes an RGBA8 image as PNG bytes.
 pub fn encode_png(image: &Image) -> Result<Vec<u8>, Error> {
     let need = image
