@@ -230,3 +230,19 @@ fn unpack_build_and_patch() {
     assert!(out.contains("(+0)"), "{out}");
     assert_eq!(fs::read(&patched).unwrap(), fs::read(&archive).unwrap());
 }
+
+#[test]
+fn check_reports_broken_names() {
+    let dir = fixture_dir("check");
+    let mut darc = Darc::new();
+    let (_, layout) = fixtures::all()
+        .into_iter()
+        .find(|(n, _)| n.ends_with(".bclyt"))
+        .unwrap();
+    darc.add("blyt/a.bclyt", layout).unwrap();
+    let file = dir.join("broken.arc");
+    fs::write(&file, darc.write().unwrap()).unwrap();
+    let (ok, _, err) = run(&["check", file.to_str().unwrap()]);
+    assert!(!ok);
+    assert!(err.contains("warning: blyt/a.bclyt: "), "{err}");
+}

@@ -92,6 +92,11 @@ enum Cmd {
         #[arg(short, long)]
         out: PathBuf,
     },
+    /// Look for names in layouts and animations that point at nothing.
+    Check {
+        /// An archive, a `project.toml` file or a project folder.
+        source: PathBuf,
+    },
     /// Compress a file as LZ11.
     Compress {
         /// The file to compress.
@@ -227,6 +232,7 @@ fn main() -> ExitCode {
             patch,
             out,
         } => project::patch(&archive, &replacements, patch.as_deref(), &out),
+        Cmd::Check { source } => project::check(&source),
         Cmd::Compress { input, out } => archive::compress(&input, &out),
         Cmd::Decompress { input, out } => archive::decompress(&input, &out),
         Cmd::Render {
