@@ -13,6 +13,8 @@ seed() {
     done
 }
 seed lz11 archive_LZ.bin data_LZ.bin
+mkdir -p corpus/lz10
+(cd .. && cargo run -q -p lytkit-cli -- compress --lz10 tests/fixtures/synthetic/archive.arc -o fuzz/corpus/lz10/archive_LZ10.bin)
 seed darc archive.arc archive_LZ.bin
 seed clyt layout.bclyt
 seed clan animation.bclan
