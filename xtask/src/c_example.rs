@@ -104,6 +104,7 @@ fn compile(root: &Path, libs: &Path, out_dir: &Path, exe: &Path) -> Result<(), S
                 "ntdll.lib",
                 "userenv.lib",
                 "ws2_32.lib",
+                "synchronization.lib",
                 "dbghelp.lib",
             ])
             .arg(format!("/Fe:{}", exe.display()))
