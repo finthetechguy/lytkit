@@ -5,13 +5,13 @@ use std::fs;
 use std::path::Path;
 
 use lytkit_archive::darc::{Dir, File, Node};
-use lytkit_archive::{Darc, Endian, lz11};
+use lytkit_archive::{Compression, Darc, Endian};
 use lytkit_convert::{
     bclan_to_toml, bclim_to_png, bclyt_to_toml, format_name, toml_to_bclan, toml_to_bclyt,
 };
 use lytkit_format::Texture;
 
-use crate::manifest::{ArchiveKind, ByteOrder, CompressionKind, MANIFEST_VERSION, is_inside};
+use crate::manifest::{ArchiveKind, ByteOrder, MANIFEST_VERSION, is_inside};
 use crate::{ArchiveInfo, Entry, Error, Form, MANIFEST_NAME, Manifest, hash};
 
 const ORIGINALS: &str = "originals";
@@ -25,9 +25,9 @@ pub fn unpack_file(archive: &Path, out: &Path) -> Result<Manifest, Error> {
     })
 }
 
-/// Unpacks a darc, plain or LZ11 compressed, into the folder `out`, which must be new or empty.
+/// Unpacks a darc, plain or compressed, into the folder `out`, which must be new or empty.
 pub fn unpack(stored: &[u8], out: &Path) -> Result<Manifest, Error> {
-    let (darc, compressed) = read_darc(stored)?;
+    let (darc, compression) = read_darc(stored)?;
     if fs::read_dir(out).is_ok_and(|mut d| d.next().is_some()) {
         return Err(Error::Archive(format!(
             "output folder {} is not empty",
@@ -74,11 +74,7 @@ pub fn unpack(stored: &[u8], out: &Path) -> Result<Manifest, Error> {
         version: MANIFEST_VERSION,
         archive: ArchiveInfo {
             kind: ArchiveKind::Darc,
-            compression: if compressed {
-                CompressionKind::Lz11
-            } else {
-                CompressionKind::None
-            },
+            compression: compression.into(),
             byte_order: match darc.endian {
                 Endian::Little => ByteOrder::Little,
                 Endian::Big => ByteOrder::Big,
@@ -94,16 +90,9 @@ pub fn unpack(stored: &[u8], out: &Path) -> Result<Manifest, Error> {
     Ok(manifest)
 }
 
-/// Reads a darc, plain or LZ11 compressed, and says whether the data was compressed.
-pub(crate) fn read_darc(stored: &[u8]) -> Result<(Darc, bool), Error> {
-    let fail = |e: lytkit_format::Error| Error::Archive(e.to_string());
-    let compressed = lz11::is_lz11(stored);
-    let darc = if compressed {
-        Darc::read(&lz11::decode(stored).map_err(fail)?)
-    } else {
-        Darc::read(stored)
-    };
-    Ok((darc.map_err(fail)?, compressed))
+/// Reads a darc, plain or compressed, and says how the data was compressed.
+pub(crate) fn read_darc(stored: &[u8]) -> Result<(Darc, Compression), Error> {
+    Darc::read_container(stored).map_err(|e| Error::Archive(e.to_string()))
 }
 
 // Lists directories and files in table order, with every directory name kept in the path.

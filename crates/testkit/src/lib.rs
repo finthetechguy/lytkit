@@ -8,7 +8,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use lytkit_archive::{Darc, darc, lz11};
+use lytkit_archive::{Compression, Darc, darc};
 
 /// Name of the environment variable that points at the corpus folder.
 pub const CORPUS_VAR: &str = "LYTKIT_CORPUS";
@@ -141,25 +141,21 @@ pub struct CorpusArchive {
     pub path: PathBuf,
     /// The archive file as stored on disk.
     pub stored: Vec<u8>,
-    /// The darc bytes, after LZ11 decoding when the archive is compressed.
+    /// The darc bytes, after decoding when the archive is compressed.
     pub darc: Vec<u8>,
-    /// True if the archive is LZ11 data.
+    /// True if the archive is compressed.
     pub compressed: bool,
 }
 
-/// Every archive under `root` that holds a darc, raw or inside LZ11 data, sorted by path.
+/// Every archive under `root` that holds a darc, plain or compressed, sorted by path.
 pub fn darc_archives(root: &Path) -> Vec<CorpusArchive> {
     let mut out = Vec::new();
     for path in archives(root) {
         let stored = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let compressed = lz11::is_lz11(&stored);
-        let darc = if compressed {
-            match lz11::decode(&stored) {
-                Ok(raw) => raw,
-                Err(_) => continue,
-            }
-        } else {
-            stored.clone()
+        let compression = Compression::detect(&stored);
+        let compressed = compression != Compression::None;
+        let Ok(darc) = compression.decode(&stored).map(|d| d.into_owned()) else {
+            continue;
         };
         if darc::is_darc(&darc) {
             out.push(CorpusArchive {

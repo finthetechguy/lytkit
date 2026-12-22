@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use lytkit_archive::lz11;
+use lytkit_archive::Compression;
 
 use crate::Input;
 
@@ -43,20 +43,31 @@ fn safe_path(name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-pub(crate) fn compress(input: &Path, out: &Path) -> Result<(), String> {
+pub(crate) fn compress(input: &Path, out: &Path, lz10: bool) -> Result<(), String> {
     let data = fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
-    let packed = lz11::encode(&data).map_err(|e| format!("{}: {e}", input.display()))?;
+    let compression = if lz10 {
+        Compression::Lz10
+    } else {
+        Compression::Lz11
+    };
+    let size = data.len();
+    let packed = compression
+        .encode(data)
+        .map_err(|e| format!("{}: {e}", input.display()))?;
     fs::write(out, &packed).map_err(|e| format!("{}: {e}", out.display()))?;
-    println!("{} -> {} bytes", data.len(), packed.len());
+    println!("{size} -> {} bytes", packed.len());
     Ok(())
 }
 
 pub(crate) fn decompress(input: &Path, out: &Path) -> Result<(), String> {
     let data = fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
-    if !lz11::is_lz11(&data) {
-        return Err(format!("{}: not LZ11 data", input.display()));
+    let compression = Compression::detect(&data);
+    if compression == Compression::None {
+        return Err(format!("{}: not LZ10 or LZ11 data", input.display()));
     }
-    let raw = lz11::decode(&data).map_err(|e| format!("{}: {e}", input.display()))?;
+    let raw = compression
+        .decode(&data)
+        .map_err(|e| format!("{}: {e}", input.display()))?;
     fs::write(out, &raw).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("{} -> {} bytes", data.len(), raw.len());
     Ok(())

@@ -186,20 +186,20 @@ fn compress_round_trip() {
         fs::read(dir.join("archive.arc")).unwrap()
     );
     let (ok, _, err) = run(&["decompress", &path(&dir, "layout.bclyt"), "-o", &unpacked]);
-    assert!(!ok && err.contains("not LZ11 data"));
+    assert!(!ok && err.contains("not LZ10 or LZ11 data"));
 }
 
 #[test]
 fn info_reads_a_texture_that_starts_with_a_compression_byte() {
-    let dir = fixtures_dir("texture_magic");
+    let dir = fixture_dir("texture_magic");
     let mut data = fs::read(dir.join("texture_00.bclim")).unwrap();
-    data[0] = 0x11;
-    fs::write(dir.join("magic.bclim"), data).unwrap();
-    let (ok, out, err) = run(&["info", &path(&dir, "magic.bclim"), "--json"]);
-    assert!(ok, "{err}");
-    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(v["kind"], "texture");
-    assert_eq!(v["compressed"], false);
+    for first in [0x10, 0x11] {
+        data[0] = first;
+        fs::write(dir.join("magic.bclim"), &data).unwrap();
+        let v = json(&["info", "--json", &path(&dir, "magic.bclim")]);
+        assert_eq!(v["kind"], "texture");
+        assert_eq!(v["compressed"], false);
+    }
 }
 
 /// Width, height and RGBA pixels of a PNG.

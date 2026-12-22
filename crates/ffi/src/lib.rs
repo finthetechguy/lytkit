@@ -399,7 +399,7 @@ pub extern "C" fn lytkit_status_string(status: LytkitStatus) -> *const c_char {
     text.as_ptr()
 }
 
-/// Reads a darc archive, plain or inside LZ11 data, from `len` bytes at `data`; the bytes are copied.
+/// Reads a darc archive, plain or inside LZ10 or LZ11 data, from `len` bytes at `data`; the bytes are copied.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lytkit_archive_load(
     data: *const u8,

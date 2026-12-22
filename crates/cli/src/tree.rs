@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use lytkit_archive::Compression;
 use lytkit_format::layout::{Material, PaneKind, PaneNode};
 use lytkit_format::{Layout, Rgba};
 use serde_json::{Value, json};
@@ -43,7 +44,7 @@ pub(crate) fn run(path: &Path, wanted: Option<&str>, as_json: bool) -> Result<()
         let layouts: Vec<Value> = layouts.iter().map(|(n, l)| layout_json(n, l)).collect();
         print_json(&json!({
             "archive": path.display().to_string(),
-            "compressed": input.compressed,
+            "compressed": input.compression != Compression::None,
             "layouts": layouts,
         }));
         return Ok(());

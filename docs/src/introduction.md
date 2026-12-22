@@ -6,7 +6,7 @@ Each chapter describes behaviour: what the bytes mean, and what a reader, writer
 
 | File | Magic | Holds | Chapter |
 |---|---|---|---|
-| `*.arc`, `*_LZ.bin` | `darc`, or `0x11` when compressed | Every file of a layout | [Containers](containers/index.md) |
+| `*.arc`, `*_LZ.bin` | `darc`, or `0x10` or `0x11` when compressed | Every file of a layout | [Containers](containers/index.md) |
 | `*.bclyt` | `CLYT` | Panes, materials and groups | [Layouts](layouts.md) |
 | `*.bclan` | `CLAN` | Curves that move panes and materials | [Animations](animations.md) |
 | `*.bclim` | `CLIM` | One texture | [Textures](textures.md) |

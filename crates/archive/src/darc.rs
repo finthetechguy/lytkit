@@ -8,11 +8,12 @@
 //! with the alignment it had. A new file is aligned to 0x80 if it is a `.bclim` texture and to 0x20
 //! otherwise.
 
+use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::{Context, Endian, Error, Reader, Result, Writer, lz11};
+use crate::{Context, Endian, Error, Reader, Result, Writer, lz10, lz11};
 
 /// The four bytes at the start of a darc archive.
 pub const MAGIC: [u8; 4] = *b"darc";
@@ -102,6 +103,39 @@ pub enum Compression {
     None,
     /// A darc inside LZ11 data.
     Lz11,
+    /// A darc inside LZ10 data.
+    Lz10,
+}
+
+impl Compression {
+    /// The compression that the first byte of `data` names.
+    pub fn detect(data: &[u8]) -> Compression {
+        if lz11::is_lz11(data) {
+            Compression::Lz11
+        } else if lz10::is_lz10(data) {
+            Compression::Lz10
+        } else {
+            Compression::None
+        }
+    }
+
+    /// Removes the compression from `data`.
+    pub fn decode(self, data: &[u8]) -> Result<Cow<'_, [u8]>> {
+        Ok(match self {
+            Compression::None => Cow::Borrowed(data),
+            Compression::Lz11 => Cow::Owned(lz11::decode(data).context("lz11")?),
+            Compression::Lz10 => Cow::Owned(lz10::decode(data).context("lz10")?),
+        })
+    }
+
+    /// Compresses `data`.
+    pub fn encode(self, data: Vec<u8>) -> Result<Vec<u8>> {
+        match self {
+            Compression::None => Ok(data),
+            Compression::Lz11 => lz11::encode(&data),
+            Compression::Lz10 => lz10::encode(&data),
+        }
+    }
 }
 
 /// True if `data` starts with the darc magic.
@@ -214,14 +248,10 @@ impl Darc {
         Ok(darc)
     }
 
-    /// Reads a darc archive that may be wrapped in LZ11 data.
+    /// Reads a darc archive that may be wrapped in LZ10 or LZ11 data.
     pub fn read_container(data: &[u8]) -> Result<(Darc, Compression)> {
-        if lz11::is_lz11(data) {
-            let raw = lz11::decode(data).context("lz11")?;
-            Ok((Darc::read(&raw)?, Compression::Lz11))
-        } else {
-            Ok((Darc::read(data)?, Compression::None))
-        }
+        let compression = Compression::detect(data);
+        Ok((Darc::read(&compression.decode(data)?)?, compression))
     }
 
     /// Every file with its path, in table order. Paths use `/` and leave out `.` directories.
@@ -353,13 +383,9 @@ impl Darc {
         Ok(w.into_inner())
     }
 
-    /// Writes the archive, then LZ11 encodes it if asked.
+    /// Writes the archive, then compresses it if asked.
     pub fn write_container(&self, compression: Compression) -> Result<Vec<u8>> {
-        let raw = self.write()?;
-        match compression {
-            Compression::None => Ok(raw),
-            Compression::Lz11 => lz11::encode(&raw),
-        }
+        compression.encode(self.write()?)
     }
 
     /// Adds a file, making any missing directories. Errors if the path is taken.
@@ -706,6 +732,17 @@ mod tests {
         assert_eq!(how, Compression::Lz11);
         assert_eq!(darc, Darc::read(&raw).unwrap());
         assert_eq!(Darc::read_container(&raw).unwrap().1, Compression::None);
+    }
+
+    #[test]
+    fn writes_lz10_container() {
+        let darc = Darc::read(&sample()).unwrap();
+        let lz = darc.write_container(Compression::Lz10).unwrap();
+        assert_eq!(lz[0], lz10::MAGIC);
+        assert_eq!(
+            Darc::read_container(&lz).unwrap(),
+            (darc, Compression::Lz10)
+        );
     }
 
     #[test]

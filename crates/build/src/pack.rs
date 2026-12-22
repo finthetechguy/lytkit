@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::Path;
 
 use lytkit_archive::darc::{Dir, File, Node};
-use lytkit_archive::{Compression, Darc, Endian, lz11};
+use lytkit_archive::{Compression, Darc, Endian};
 use lytkit_convert::{format_from_name, png_to_bclim, replace_bclim, toml_to_bclan, toml_to_bclyt};
 use lytkit_format::Texture;
 
@@ -133,6 +133,7 @@ pub fn build(project: &Path, options: Options) -> Result<Built, Error> {
     let compression = match manifest.archive.compression {
         CompressionKind::None => Compression::None,
         CompressionKind::Lz11 => Compression::Lz11,
+        CompressionKind::Lz10 => Compression::Lz10,
     };
     let (data, unchanged) = finish(&darc, stored.as_deref(), compression)?;
     Ok(Built {
@@ -152,19 +153,12 @@ pub(crate) fn finish(
     let fail = |e: lytkit_format::Error| Error::Archive(e.to_string());
     let raw = darc.write().map_err(fail)?;
     // Compressing again can give other bytes than the original file.
-    let compressed = compression == Compression::Lz11;
     let reused = original.filter(|s| {
-        lz11::is_lz11(s) == compressed
-            && if compressed {
-                lz11::decode(s).is_ok_and(|d| d == raw)
-            } else {
-                *s == raw
-            }
+        Compression::detect(s) == compression && compression.decode(s).is_ok_and(|d| *d == raw[..])
     });
     Ok(match reused {
         Some(data) => (data.to_vec(), true),
-        None if compressed => (lz11::encode(&raw).map_err(fail)?, false),
-        None => (raw, false),
+        None => (compression.encode(raw).map_err(fail)?, false),
     })
 }
 

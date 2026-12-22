@@ -26,6 +26,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "lz10"
+path = "fuzz_targets/lz10.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "darc"
 path = "fuzz_targets/darc.rs"
 test = false

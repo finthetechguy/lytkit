@@ -2,6 +2,7 @@
 
 use std::path::{Component, Path};
 
+use lytkit_archive::Compression;
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
@@ -66,6 +67,18 @@ pub enum CompressionKind {
     None,
     /// LZ11.
     Lz11,
+    /// LZ10.
+    Lz10,
+}
+
+impl From<Compression> for CompressionKind {
+    fn from(compression: Compression) -> Self {
+        match compression {
+            Compression::Lz11 => CompressionKind::Lz11,
+            Compression::Lz10 => CompressionKind::Lz10,
+            _ => CompressionKind::None,
+        }
+    }
 }
 
 /// Byte orders.

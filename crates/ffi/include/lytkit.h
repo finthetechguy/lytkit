@@ -364,7 +364,7 @@ const char *lytkit_last_error(void);
 const char *lytkit_status_string(LytkitStatus status);
 
 /**
- * Reads a darc archive, plain or inside LZ11 data, from `len` bytes at `data`; the bytes are copied.
+ * Reads a darc archive, plain or inside LZ10 or LZ11 data, from `len` bytes at `data`; the bytes are copied.
  */
 LytkitStatus lytkit_archive_load(const uint8_t *data,
                                  size_t len,

@@ -41,7 +41,7 @@ impl DarcAccessor {
         out
     }
 
-    /// Reads an archive, plain or inside LZ11 data.
+    /// Reads an archive, plain or inside LZ10 or LZ11 data.
     pub fn read(data: &[u8]) -> Result<Self, Error> {
         let (darc, _) = Darc::read_container(data).map_err(|error| Error::Parse {
             name: String::new(),

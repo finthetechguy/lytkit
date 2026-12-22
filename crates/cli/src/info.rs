@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use lytkit_archive::Darc;
+use lytkit_archive::{Compression, Darc};
 use lytkit_format::{Animation, Endian, FileKind, Flavor, Font, Layout, Texture, identify};
 use serde_json::{Value, json};
 
@@ -36,7 +36,7 @@ pub(crate) fn run(path: &Path, as_json: bool) -> Result<(), String> {
         v["known_version"] = json!(id.is_known_version());
         v
     };
-    v["compressed"] = json!(input.compressed);
+    v["compressed"] = json!(input.compression != Compression::None);
     v["size"] = json!(input.data.len());
     if as_json {
         print_json(&v);

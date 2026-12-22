@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use lytkit_archive::{Compression, Darc};
+use lytkit_archive::Darc;
 use lytkit_convert::format_from_name;
 use serde::Deserialize;
 
@@ -92,18 +92,13 @@ impl Patch {
         Ok(patch)
     }
 
-    /// Applies the edits to an archive file, plain or LZ11 compressed.
+    /// Applies the edits to an archive file, plain or compressed.
     pub fn apply(&self, stored: &[u8]) -> Result<Patched, Error> {
-        let (original, compressed) = read_darc(stored)?;
+        let (original, compression) = read_darc(stored)?;
         let mut darc = original.clone();
         for edit in &self.edits {
             apply(&mut darc, edit)?;
         }
-        let compression = if compressed {
-            Compression::Lz11
-        } else {
-            Compression::None
-        };
         let (data, _) = finish(&darc, Some(stored), compression)?;
         Ok(Patched {
             changed: size_changes(&original, &darc),

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use lytkit_archive::{Darc, darc, lz11};
+use lytkit_archive::{Compression, Darc, darc};
 use lytkit_format::Texture;
 
 /// Inspect and unpack 3DS layout files and archives.
@@ -31,7 +31,7 @@ struct Cli {
 enum Cmd {
     /// Show a summary of a layout, animation, texture, font or archive.
     Info {
-        /// The file: raw, `.arc` or LZ11 data such as `*_LZ.bin`.
+        /// The file: raw, `.arc`, or LZ10 or LZ11 data such as `*_LZ.bin`.
         file: PathBuf,
         /// Print JSON.
         #[arg(long)]
@@ -98,17 +98,20 @@ enum Cmd {
         /// An archive, a `project.toml` file or a project folder.
         source: PathBuf,
     },
-    /// Compress a file as LZ11.
+    /// Compress a file as LZ11 or LZ10.
     Compress {
         /// The file to compress.
         input: PathBuf,
-        /// Where to write the LZ11 data.
+        /// Where to write the compressed data.
         #[arg(short, long)]
         out: PathBuf,
+        /// Write LZ10 in place of LZ11.
+        #[arg(long)]
+        lz10: bool,
     },
-    /// Decompress LZ11 data.
+    /// Decompress LZ10 or LZ11 data.
     Decompress {
-        /// The LZ11 file.
+        /// The compressed file.
         input: PathBuf,
         /// Where to write the plain data.
         #[arg(short, long)]
@@ -234,7 +237,7 @@ fn main() -> ExitCode {
             out,
         } => project::patch(&archive, &replacements, patch.as_deref(), &out),
         Cmd::Check { source } => project::check(&source),
-        Cmd::Compress { input, out } => archive::compress(&input, &out),
+        Cmd::Compress { input, out, lz10 } => archive::compress(&input, &out, lz10),
         Cmd::Decompress { input, out } => archive::decompress(&input, &out),
         Cmd::Render {
             source,
@@ -303,28 +306,30 @@ fn main() -> ExitCode {
     }
 }
 
-/// A file read from disk, with any LZ11 wrapping removed.
+/// A file read from disk, with any compression removed.
 #[derive(Debug)]
 pub(crate) struct Input {
     pub(crate) data: Vec<u8>,
-    pub(crate) compressed: bool,
+    pub(crate) compression: Compression,
 }
 
 impl Input {
     pub(crate) fn load(path: &Path) -> Result<Input, String> {
         let raw = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        // A texture starts with pixel data, which can look like the LZ11 byte.
-        if lz11::is_lz11(&raw) && Texture::read(&raw).is_err() {
-            let data = lz11::decode(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
-            return Ok(Input {
-                data,
-                compressed: true,
-            });
-        }
-        Ok(Input {
-            data: raw,
-            compressed: false,
-        })
+        // A texture starts with pixel data, which can look like a compression byte.
+        let compression = match Compression::detect(&raw) {
+            Compression::None => Compression::None,
+            _ if Texture::read(&raw).is_ok() => Compression::None,
+            found => found,
+        };
+        let data = match compression {
+            Compression::None => raw,
+            found => found
+                .decode(&raw)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .into_owned(),
+        };
+        Ok(Input { data, compression })
     }
 
     pub(crate) fn is_archive(&self) -> bool {

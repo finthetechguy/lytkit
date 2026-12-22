@@ -1,18 +1,26 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use lytkit_archive::{Darc, lz11};
+use lytkit_archive::{Compression, Darc, lz10, lz11};
 
 fuzz_target!(|data: &[u8]| {
     let raw;
-    let data = if lz11::is_lz11(data) {
-        let Ok(out) = lz11::decode_with_limit(data, 8 << 20) else {
-            return;
-        };
-        raw = out;
-        &raw[..]
-    } else {
-        data
+    let data = match Compression::detect(data) {
+        Compression::Lz11 => {
+            let Ok(out) = lz11::decode_with_limit(data, 8 << 20) else {
+                return;
+            };
+            raw = out;
+            &raw[..]
+        }
+        Compression::Lz10 => {
+            let Ok(out) = lz10::decode_with_limit(data, 8 << 20) else {
+                return;
+            };
+            raw = out;
+            &raw[..]
+        }
+        _ => data,
     };
     let Ok(mut darc) = Darc::read(data) else {
         return;

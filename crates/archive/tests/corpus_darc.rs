@@ -1,7 +1,7 @@
-//! Every darc in the corpus reads, raw or inside LZ11 data.
+//! Every darc in the corpus reads, plain or compressed.
 
+use lytkit_archive::Compression;
 use lytkit_archive::darc::{self, Darc};
-use lytkit_archive::lz11;
 use lytkit_testkit::{archives, require_corpus};
 
 #[test]
@@ -10,11 +10,7 @@ fn corpus_darc_reads() {
     let (mut read, mut files, mut skipped) = (0, 0, 0);
     for path in archives(&dir) {
         let bytes = std::fs::read(&path).unwrap();
-        let raw = if lz11::is_lz11(&bytes) {
-            lz11::decode(&bytes).unwrap()
-        } else {
-            bytes
-        };
+        let raw = Compression::detect(&bytes).decode(&bytes).unwrap();
         if !darc::is_darc(&raw) {
             skipped += 1;
             continue;

@@ -21,7 +21,7 @@ pub(crate) enum Problem {
     Magic {
         path: PathBuf,
         magic: String,
-        lz11: bool,
+        packed: bool,
     },
     Unreadable {
         path: PathBuf,
@@ -32,8 +32,16 @@ pub(crate) enum Problem {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Problem::Magic { path, magic, lz11 } => {
-                let what = if *lz11 { "is LZ11 data holding" } else { "has" };
+            Problem::Magic {
+                path,
+                magic,
+                packed,
+            } => {
+                let what = if *packed {
+                    "is compressed data holding"
+                } else {
+                    "has"
+                };
                 write!(
                     f,
                     "{}: {what} `{magic}` but is not under `{ALLOWED_DIR}`",
@@ -111,15 +119,15 @@ pub(crate) fn check(root: &Path, files: &[PathBuf]) -> Vec<Problem> {
         };
         let found = match find_magic(&bytes) {
             Some(magic) => Some((magic, false)),
-            None => lz11_decode(&bytes)
+            None => lz_decode(&bytes)
                 .and_then(|inner| find_magic(&inner))
                 .map(|magic| (magic, true)),
         };
-        if let Some((magic, lz11)) = found {
+        if let Some((magic, packed)) = found {
             problems.push(Problem::Magic {
                 path: rel.clone(),
                 magic: String::from_utf8_lossy(magic).into_owned(),
-                lz11,
+                packed,
             });
         }
     }
@@ -141,18 +149,18 @@ fn is_allowed(rel: &Path) -> bool {
     rel.starts_with(ALLOWED_DIR) || rel.contains(&format!("/{ALLOWED_DIR}"))
 }
 
-/// Decodes LZ11 data, or returns `None` when the bytes are not valid LZ11.
-fn lz11_decode(src: &[u8]) -> Option<Vec<u8>> {
-    if src.len() < 4 || src[0] != 0x11 {
+/// Decodes LZ10 or LZ11 data, or returns `None` when the bytes are neither.
+fn lz_decode(src: &[u8]) -> Option<Vec<u8>> {
+    if src.len() < 4 || !matches!(src[0], 0x10 | 0x11) {
         return None;
     }
     let mut size = u32::from_le_bytes([src[1], src[2], src[3], 0]) as usize;
     let mut pos = 4;
-    if size == 0 {
+    if size == 0 && src[0] == 0x11 {
         size = u32::from_le_bytes(src.get(4..8)?.try_into().ok()?) as usize;
         pos = 8;
     }
-    // Real data is never this much larger than its compressed form, so a bigger size is not LZ11.
+    // Real data is never this much larger than its compressed form, so a bigger size is not compressed data.
     if size > src.len().saturating_mul(16).max(0x1000) {
         return None;
     }
@@ -171,6 +179,11 @@ fn lz11_decode(src: &[u8]) -> Option<Vec<u8>> {
             }
             let b0 = *src.get(pos)? as usize;
             let (len, disp) = match b0 >> 4 {
+                n if src[0] == 0x10 => {
+                    let b1 = usize::from(*src.get(pos + 1)?);
+                    pos += 2;
+                    (n + 3, ((b0 & 0xF) << 8 | b1) + 1)
+                }
                 0 => {
                     let [b1, b2] = [*src.get(pos + 1)?, *src.get(pos + 2)?].map(usize::from);
                     pos += 3;
@@ -232,11 +245,11 @@ mod tests {
         }
     }
 
-    fn magic(path: PathBuf, magic: &str, lz11: bool) -> Problem {
+    fn magic(path: PathBuf, magic: &str, packed: bool) -> Problem {
         Problem::Magic {
             path,
             magic: magic.into(),
-            lz11,
+            packed,
         }
     }
 
@@ -281,10 +294,16 @@ mod tests {
     }
 
     #[test]
+    fn decodes_lz10_back_references() {
+        let src = [0x10, 6, 0, 0, 0b0010_0000, b'a', b'b', 0x10, 0x01];
+        assert_eq!(lz_decode(&src).unwrap(), b"ababab");
+    }
+
+    #[test]
     fn decodes_lz11_back_references() {
         // "ab" then a 2-byte reference copying 4 bytes from 2 back.
         let src = [0x11, 6, 0, 0, 0b0010_0000, b'a', b'b', 0x30, 0x01];
-        assert_eq!(lz11_decode(&src).unwrap(), b"ababab");
+        assert_eq!(lz_decode(&src).unwrap(), b"ababab");
     }
 
     #[test]
