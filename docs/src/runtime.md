@@ -114,9 +114,9 @@ bottom = top - cell height * sy
 pen    = pen + character width * sx + character space
 ```
 
-A glyph with a glyph width of 0 is not drawn, but moves the pen. Text that is wider than the pane is not cut and does not wrap.
+A glyph with a glyph width of 0 is not drawn, but moves the pen. A line wider than the pane breaks between characters. A character starts a new line when its advance and the character space before it would pass the pane width, so a line that fits exactly stays whole. Spaces are treated like other characters, and a line always keeps at least one character.
 
-A game can also ask for text to shrink to fit. A block wider than the pane then has `sx` and the character space multiplied by `pane width / block width`. The height stays.
+A game can also ask for text to shrink to fit, which turns wrapping off. A block wider than the pane then has `sx` and the character space multiplied by `pane width / block width`. The height stays.
 
 ## Attached layouts
 

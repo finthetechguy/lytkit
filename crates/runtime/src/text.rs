@@ -4,7 +4,7 @@
 //! advance times the scale, plus the character spacing. Lines step by the line feed times the scale, plus
 //! the line spacing. The block of lines is placed in the pane by the text position, and each line is
 //! aligned inside the block. Centring rounds the half size up to a whole unit; other placements keep
-//! fractions.
+//! fractions. A line wider than the pane breaks between characters.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -60,7 +60,8 @@ pub struct TextState {
     pub position_y: Vertical,
     /// How each line sits inside the block.
     pub line_alignment: LineAlignment,
-    /// Squeezes a block wider than the pane so it fits, keeping its height. Off unless the host sets it.
+    /// Squeezes a block wider than the pane so it fits, in place of wrapping. Off unless the host sets
+    /// it.
     pub shrink_to_fit: bool,
 }
 
@@ -124,7 +125,7 @@ pub struct TextParams {
     pub char_space: f32,
     /// Space between lines.
     pub line_space: f32,
-    /// Squeezes a block wider than the pane so it fits.
+    /// Squeezes a block wider than the pane so it fits, in place of wrapping.
     pub shrink_to_fit: bool,
 }
 
@@ -218,28 +219,36 @@ pub fn layout_text(font: &Font, text: &[u16], params: &TextParams) -> Vec<GlyphQ
     let line_height = f32::from(info.line_feed) * sy + params.line_space;
     let cell_height = f32::from(sheets.cell_height) * sy;
 
-    let lines: Vec<&[u16]> = text.split(|&u| u == u16::from(b'\n')).collect();
-    let glyphs = |line: &[u16]| -> Vec<Glyph> {
-        line.iter()
+    // Each line keeps at least one glyph, however narrow the pane.
+    let limit = (!params.shrink_to_fit).then_some(params.pane_size.x);
+    let mut lines: Vec<Vec<Glyph>> = Vec::new();
+    let mut widths: Vec<f32> = Vec::new();
+    for units in text.split(|&u| u == u16::from(b'\n')) {
+        let mut line = Vec::new();
+        let mut width = 0.0;
+        for g in units
+            .iter()
             .filter(|&&u| u >= 0x20)
             .filter_map(|&u| find_glyph(font, u))
-            .collect()
-    };
-
-    let mut widths: Vec<f32> = Vec::with_capacity(lines.len());
-    let mut block_width: f32 = 0.0;
-    for line in &lines {
-        let line_glyphs = glyphs(line);
-        let mut width = 0.0;
-        for g in &line_glyphs {
-            width += f32::from(g.width.char_width) * sx;
+        {
+            let advance = f32::from(g.width.char_width) * sx;
+            if !line.is_empty() {
+                let longer = width + char_space + advance;
+                if limit.is_none_or(|limit| longer <= limit) {
+                    width = longer;
+                    line.push(g);
+                    continue;
+                }
+                lines.push(core::mem::take(&mut line));
+                widths.push(width);
+            }
+            width = advance;
+            line.push(g);
         }
-        if line_glyphs.len() > 1 {
-            width += char_space * (line_glyphs.len() - 1) as f32;
-        }
+        lines.push(line);
         widths.push(width);
-        block_width = block_width.max(width);
     }
+    let mut block_width = widths.iter().copied().fold(0.0, f32::max);
     let pane = params.pane_size;
     if params.shrink_to_fit && block_width > pane.x && pane.x > 0.0 {
         let fit = pane.x / block_width;
@@ -277,14 +286,14 @@ pub fn layout_text(font: &Font, text: &[u16], params: &TextParams) -> Vec<GlyphQ
     let ascent_offset = (f32::from(info.ascent) - f32::from(sheets.baseline)) * sy;
     let sheet_w = f32::from(sheets.sheet_width);
     let sheet_h = f32::from(sheets.sheet_height);
-    for (i, line) in lines.iter().enumerate() {
+    for (i, line) in lines.into_iter().enumerate() {
         let mut pen = match alignment {
             LineAlignment::Left | LineAlignment::Position => block_left,
             LineAlignment::Center => block_left + half_up(block_width) - half_up(widths[i]),
             LineAlignment::Right => block_left + block_width - widths[i],
         };
         let cell_top = block_top - i as f32 * line_height - ascent_offset;
-        for g in glyphs(line) {
+        for g in line {
             if g.width.glyph_width > 0 {
                 let l = pen + f32::from(g.width.left) * sx;
                 out.push(GlyphQuad {
@@ -418,6 +427,34 @@ mod tests {
         let first = quads.first().unwrap();
         assert!((last.left - first.left - 3.0 * advance / 4.0).abs() < 1e-4);
         assert_eq!(first.top - first.bottom, quads[0].top - quads[0].bottom);
+    }
+
+    #[test]
+    fn wraps_between_characters() {
+        let font = font();
+        let (c, advance) = known_char(&font);
+        let mut p = params((Horizontal::Left, Vertical::Top));
+        p.char_space = 1.0;
+        let tops = |p: &TextParams, n: usize| -> Vec<f32> {
+            layout_text(&font, &alloc::vec![c; n], p)
+                .iter()
+                .map(|q| q.top)
+                .collect()
+        };
+
+        p.pane_size.x = 2.0 * advance + 1.0;
+        let top = tops(&p, 5);
+        assert!(top[0] == top[1] && top[1] > top[2], "an exact fit stays");
+        assert!(top[2] == top[3] && top[3] > top[4]);
+
+        p.pane_size.x -= 0.5;
+        let top = tops(&p, 2);
+        assert!(top[0] > top[1]);
+
+        p.pane_size.x = 0.0;
+        let top = tops(&p, 2);
+        let info = font.info().unwrap();
+        assert_eq!(top[0] - top[1], f32::from(info.line_feed), "one per line");
     }
 
     #[test]
