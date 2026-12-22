@@ -134,10 +134,6 @@ render(&layout, &resources, &mut target);
 
 `lytkit-ffi` builds a static and a shared library, with the header at [`crates/ffi/include/lytkit.h`](crates/ffi/include/lytkit.h). [`examples/c/render.c`](examples/c/render.c) loads an archive and renders a posed layout; `cargo xtask c-example` builds and runs it.
 
-## Documentation
-
-The file formats and the runtime behaviour are described in [`docs/src`](docs/src/introduction.md).
-
 ## Notes
 
 lytkit is not affiliated with or endorsed by Nintendo. Nintendo, NintendoWare, Nintendo 3DS, Wii U and Nintendo Switch are trademarks of Nintendo.
