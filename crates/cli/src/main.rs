@@ -2,6 +2,18 @@
 
 #![forbid(unsafe_code)]
 
+macro_rules! outln {
+    ($($arg:tt)*) => {
+        crate::write_line(std::io::stdout(), format_args!($($arg)*))
+    };
+}
+
+macro_rules! errln {
+    ($($arg:tt)*) => {
+        crate::write_line(std::io::stderr(), format_args!($($arg)*))
+    };
+}
+
 mod archive;
 mod edit;
 mod font;
@@ -11,7 +23,9 @@ mod render;
 mod textures;
 mod tree;
 
+use std::fmt;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -300,9 +314,18 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("lytkit: {e}");
+            errln!("lytkit: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+// A closed pipe is not an error, and the command still has to write its files.
+fn write_line(mut to: impl Write, line: fmt::Arguments<'_>) {
+    if let Err(e) = writeln!(to, "{line}")
+        && e.kind() != io::ErrorKind::BrokenPipe
+    {
+        panic!("cannot write output: {e}");
     }
 }
 
@@ -351,7 +374,7 @@ pub(crate) fn version_string(v: u32) -> String {
 }
 
 pub(crate) fn print_json(value: &serde_json::Value) {
-    println!(
+    outln!(
         "{}",
         serde_json::to_string_pretty(value).expect("JSON values print")
     );

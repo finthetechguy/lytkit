@@ -11,7 +11,7 @@ use crate::Input;
 pub(crate) fn unpack(archive: &Path, out: &Path) -> Result<(), String> {
     let manifest = lytkit_build::unpack_file(archive, out).map_err(|e| e.to_string())?;
     let count = |form| manifest.entries.iter().filter(|e| e.form == form).count();
-    println!(
+    outln!(
         "wrote {} TOML, {} PNG and {} raw files to {}",
         count(Form::Toml),
         count(Form::Png),
@@ -24,7 +24,7 @@ pub(crate) fn unpack(archive: &Path, out: &Path) -> Result<(), String> {
 pub(crate) fn build(project: &Path, out: &Path, strict_size: bool) -> Result<(), String> {
     let built = lytkit_build::build(project, Options::default().with_strict_size(strict_size))
         .map_err(|e| e.to_string())?;
-    built.changed.iter().for_each(|s| println!("{s}"));
+    built.changed.iter().for_each(|s| outln!("{s}"));
     warn(&built.darc);
     write(out, &built.data)
 }
@@ -36,7 +36,7 @@ pub(crate) fn write(out: &Path, data: &[u8]) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     fs::write(out, data).map_err(|e| format!("{}: {e}", out.display()))?;
-    println!("wrote {} ({} bytes)", out.display(), data.len());
+    outln!("wrote {} ({} bytes)", out.display(), data.len());
     Ok(())
 }
 
@@ -61,9 +61,9 @@ pub(crate) fn patch(
     }
     let stored = fs::read(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
     let patched = patch.apply(&stored).map_err(|e| e.to_string())?;
-    patched.changed.iter().for_each(|s| println!("{s}"));
+    patched.changed.iter().for_each(|s| outln!("{s}"));
     warn(&patched.darc);
-    println!(
+    outln!(
         "archive: {} -> {} bytes ({:+})",
         patched.old_size,
         patched.data.len(),
@@ -83,7 +83,7 @@ pub(crate) fn check(source: &Path) -> Result<(), String> {
     };
     match warn(&darc) {
         0 => {
-            println!("no warnings");
+            outln!("no warnings");
             Ok(())
         }
         n => Err(format!("warnings found: {n}")),
@@ -92,6 +92,6 @@ pub(crate) fn check(source: &Path) -> Result<(), String> {
 
 fn warn(darc: &Darc) -> usize {
     let warnings = lytkit_build::check(darc);
-    warnings.iter().for_each(|w| eprintln!("warning: {w}"));
+    warnings.iter().for_each(|w| errln!("warning: {w}"));
     warnings.len()
 }

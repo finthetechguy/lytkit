@@ -51,7 +51,7 @@ pub(crate) fn run(path: &Path, wanted: Option<&str>, as_json: bool) -> Result<()
     }
     for (name, layout) in &layouts {
         let (w, h) = layout.info().map_or((0.0, 0.0), |i| (i.width, i.height));
-        println!("{name} ({w}x{h})");
+        outln!("{name} ({w}x{h})");
         let materials = layout.materials();
         if let Some(root) = layout.root_pane() {
             print_pane(root, materials, 1);
@@ -90,7 +90,7 @@ fn print_pane(node: &PaneNode, materials: &[Material], depth: usize) {
     if !pane.visible() {
         line.push_str("  (hidden)");
     }
-    println!("{line}");
+    outln!("{line}");
     for child in &node.children {
         print_pane(child, materials, depth + 1);
     }

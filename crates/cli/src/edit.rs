@@ -29,7 +29,7 @@ pub(crate) fn retexture(
         let png = fs::read(file_path).map_err(|e| format!("{file_path}: {e}"))?;
         let path = edit::retexture(&mut darc, name, &png, target_format)
             .map_err(|e| format!("{}: {e}", archive.display()))?;
-        println!("replaced {path}");
+        outln!("replaced {path}");
     }
 
     write_archive(&darc, loaded.compression, out.unwrap_or(archive))
@@ -53,7 +53,7 @@ pub(crate) fn recolor(
     let mut darc = loaded.archive(archive)?;
     let path = edit::recolor(&mut darc, layout_name, material_name, white, black)
         .map_err(|e| format!("{}: {e}", archive.display()))?;
-    println!("recolored {material_name} in {path}");
+    outln!("recolored {material_name} in {path}");
     write_archive(&darc, loaded.compression, out.unwrap_or(archive))
 }
 
@@ -68,7 +68,7 @@ pub(crate) fn set_text(
     let mut darc = loaded.archive(archive)?;
     let path = edit::set_text(&mut darc, layout_name, pane_name, text)
         .map_err(|e| format!("{}: {e}", archive.display()))?;
-    println!("updated {pane_name} in {path}");
+    outln!("updated {pane_name} in {path}");
     write_archive(&darc, loaded.compression, out.unwrap_or(archive))
 }
 
@@ -82,6 +82,6 @@ fn write_archive(darc: &Darc, compression: Compression, dest: &Path) -> Result<(
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     fs::write(dest, &bytes).map_err(|e| format!("{}: {e}", dest.display()))?;
-    println!("wrote {} ({} bytes)", dest.display(), bytes.len());
+    outln!("wrote {} ({} bytes)", dest.display(), bytes.len());
     Ok(())
 }

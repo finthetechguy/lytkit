@@ -18,7 +18,7 @@ pub(crate) fn run(file: &Path, out: &Path) -> Result<(), String> {
     let list_path = out.join("chars.tsv");
     let table = format_char_list(&export.chars);
     fs::write(&list_path, table).map_err(|e| format!("{}: {e}", list_path.display()))?;
-    println!(
+    outln!(
         "wrote {} sheets and {} characters to {}",
         export.sheets.len(),
         export.chars.len(),

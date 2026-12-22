@@ -136,14 +136,14 @@ fn print_text(v: &Value, indent: usize) {
         let pad = "  ".repeat(indent);
         match value {
             Value::Object(_) => {
-                println!("{pad}{key}");
+                outln!("{pad}{key}");
                 print_text(value, indent + 1);
             }
             Value::Array(items) => {
                 let items: Vec<String> = items.iter().map(plain).collect();
-                println!("{pad}{key:<20} {}", items.join(", "));
+                outln!("{pad}{key:<20} {}", items.join(", "));
             }
-            _ => println!("{pad}{key:<20} {}", plain(value)),
+            _ => outln!("{pad}{key:<20} {}", plain(value)),
         }
     }
 }

@@ -10,7 +10,7 @@ use crate::Input;
 pub(crate) fn list(path: &Path) -> Result<(), String> {
     let darc = Input::load(path)?.archive(path)?;
     for (name, file) in darc.files() {
-        println!("{:>10}  {name}", file.data.len());
+        outln!("{:>10}  {name}", file.data.len());
     }
     Ok(())
 }
@@ -29,7 +29,7 @@ pub(crate) fn extract(path: &Path, out: &Path) -> Result<(), String> {
         }
         fs::write(target, &file.data).map_err(|e| format!("{}: {e}", target.display()))?;
     }
-    println!("wrote {} files to {}", files.len(), out.display());
+    outln!("wrote {} files to {}", files.len(), out.display());
     Ok(())
 }
 
@@ -55,7 +55,7 @@ pub(crate) fn compress(input: &Path, out: &Path, lz10: bool) -> Result<(), Strin
         .encode(data)
         .map_err(|e| format!("{}: {e}", input.display()))?;
     fs::write(out, &packed).map_err(|e| format!("{}: {e}", out.display()))?;
-    println!("{size} -> {} bytes", packed.len());
+    outln!("{size} -> {} bytes", packed.len());
     Ok(())
 }
 
@@ -69,6 +69,6 @@ pub(crate) fn decompress(input: &Path, out: &Path) -> Result<(), String> {
         .decode(&data)
         .map_err(|e| format!("{}: {e}", input.display()))?;
     fs::write(out, &raw).map_err(|e| format!("{}: {e}", out.display()))?;
-    println!("{} -> {} bytes", data.len(), raw.len());
+    outln!("{} -> {} bytes", data.len(), raw.len());
     Ok(())
 }

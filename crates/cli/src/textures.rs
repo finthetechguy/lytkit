@@ -52,7 +52,7 @@ fn list(path: &Path) -> Result<(), String> {
             continue;
         }
         let tex = Texture::read(&file.data).map_err(|e| format!("{name}: {e}"))?;
-        println!(
+        outln!(
             "{:>4}x{:<4}  {:<10}  {:>8}  {name}",
             tex.width,
             tex.height,
@@ -82,7 +82,7 @@ fn decode(input: &Path, out: &Path) -> Result<(), String> {
             fs::write(&dest, &png).map_err(|e| format!("{}: {e}", dest.display()))?;
             count += 1;
         }
-        println!("decoded {count} textures to {}", out.display());
+        outln!("decoded {count} textures to {}", out.display());
         Ok(())
     } else {
         let png = bclim_to_png(&loaded.data).map_err(|e| format!("{}: {e}", input.display()))?;
@@ -92,7 +92,7 @@ fn decode(input: &Path, out: &Path) -> Result<(), String> {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
         fs::write(out, &png).map_err(|e| format!("{}: {e}", out.display()))?;
-        println!("wrote {}", out.display());
+        outln!("wrote {}", out.display());
         Ok(())
     }
 }
@@ -107,7 +107,7 @@ fn encode(input: &Path, out: &Path, format_name: &str) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     fs::write(out, &bclim).map_err(|e| format!("{}: {e}", out.display()))?;
-    println!("wrote {} ({} bytes)", out.display(), bclim.len());
+    outln!("wrote {} ({} bytes)", out.display(), bclim.len());
     Ok(())
 }
 

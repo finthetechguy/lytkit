@@ -331,3 +331,17 @@ fn render_fonts_and_folders() {
     assert!(ok, "{err}");
     assert_eq!(read_png(&out).0, 400);
 }
+
+#[test]
+fn closed_pipe() {
+    let dir = fixture_dir("closed_pipe");
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = Command::new(env!("CARGO_BIN_EXE_lytkit"))
+        .args(["textures", "list", &path(&dir, "archive.arc")])
+        .stdout(writer)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && err.is_empty(), "{err}");
+}
