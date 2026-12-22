@@ -4,7 +4,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use lytkit_format::Rgba;
-use lytkit_runtime::{LayoutId, Resources, Stage};
+use lytkit_runtime::{LayoutId, Resources, Stage, StereoView};
 
 use crate::draw::{Cache, Renderer};
 use crate::raster::ColorRounding;
@@ -17,6 +17,8 @@ pub struct StageRenderer {
     pub bounding_outline: Option<Rgba>,
     /// How vertex colours are rounded; nearest by default.
     pub color_rounding: ColorRounding,
+    /// The eye to draw for; one image without shifts by default.
+    pub view: StereoView,
     caches: Vec<(Rc<Resources>, Cache)>,
 }
 
@@ -40,6 +42,7 @@ impl StageRenderer {
             renderer.cache = core::mem::take(&mut self.caches[cache].1);
             renderer.bounding_outline = self.bounding_outline;
             renderer.color_rounding = self.color_rounding;
+            renderer.view = self.view;
             renderer.draw_panes(layout, &panes, target);
             self.caches[cache].1 = renderer.cache;
         }

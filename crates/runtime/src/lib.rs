@@ -49,6 +49,7 @@ pub mod material;
 pub mod math;
 pub mod resources;
 pub mod stage;
+pub mod stereo;
 pub mod text;
 
 use alloc::string::String;
@@ -67,6 +68,7 @@ pub use math::Mtx34;
 pub use resources::FolderAccessor;
 pub use resources::{Accessor, DarcAccessor, MultiAccessor, Resources};
 pub use stage::{LayoutId, Stage};
+pub use stereo::{Eye, StereoCamera, StereoView};
 pub use text::{GlyphQuad, LineAlignment, TextParams, TextState, layout_text};
 
 /// Why a runtime object could not be made.

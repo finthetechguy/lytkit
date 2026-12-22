@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use lytkit_format::font::GlyphSheets;
 use lytkit_format::layout::{Filter, PaneNode, Wrap};
 use lytkit_format::{Font, Rgba, TexCoords, Vec2};
-use lytkit_runtime::{Layout, Pane, PaneType, Resources};
+use lytkit_runtime::{Layout, Mtx34, Pane, PaneType, Resources, StereoView};
 use lytkit_texture::gpu_format;
 
 use crate::blend::BlendState;
@@ -82,6 +82,8 @@ pub struct Renderer<'r> {
     pub bounding_outline: Option<Rgba>,
     /// How vertex colours are rounded; nearest by default.
     pub color_rounding: ColorRounding,
+    /// The eye to draw for; one image without shifts by default.
+    pub view: StereoView,
     resources: &'r Resources,
     pub(crate) cache: Cache,
 }
@@ -92,6 +94,7 @@ impl<'r> Renderer<'r> {
         Renderer {
             bounding_outline: None,
             color_rounding: ColorRounding::Nearest,
+            view: StereoView::default(),
             resources,
             cache: Cache::default(),
         }
@@ -256,6 +259,7 @@ impl Draw<'_, '_> {
         let tl = pane.top_left();
         let quad = rect_quad(
             self.target,
+            &self.renderer.view,
             pane,
             Rect {
                 left: tl.x,
@@ -272,7 +276,7 @@ impl Draw<'_, '_> {
     fn outline(&mut self, pane: &Pane, color: Rgba) {
         let tl = pane.top_left();
         let (w, h) = (pane.size.x, pane.size.y);
-        let m = pane.global_matrix();
+        let m = eye_matrix(pane, &self.renderer.view);
         let corners = [(0.0, 0.0), (w, 0.0), (w, -h), (0.0, -h)].map(|(x, y)| {
             self.target
                 .project(m.transform_2d(Vec2::new(tl.x + x, tl.y + y)))
@@ -329,6 +333,7 @@ impl Draw<'_, '_> {
             let uv = |u: f32, v: f32| [[u, v]; 3];
             let quad = rect_quad(
                 self.target,
+                &self.renderer.view,
                 pane,
                 Rect {
                     left: g.left,
@@ -375,7 +380,14 @@ impl Draw<'_, '_> {
             &mut frame_size,
         );
         for piece in pieces {
-            let quad = rect_quad(self.target, pane, piece.rect, piece.colors, piece.uv);
+            let quad = rect_quad(
+                self.target,
+                &self.renderer.view,
+                pane,
+                piece.rect,
+                piece.colors,
+                piece.uv,
+            );
             self.quad(piece.material, &quad);
         }
     }
@@ -398,16 +410,24 @@ pub(crate) struct Rect {
     pub(crate) height: f32,
 }
 
+/// A pane's global matrix, moved sideways for the eye being drawn.
+fn eye_matrix(pane: &Pane, view: &StereoView) -> Mtx34 {
+    let mut m = *pane.global_matrix();
+    m.m[0][3] += view.shift(m.m[2][3]);
+    m
+}
+
 /// The screen quad of a rectangle in a pane's space. Colours and texture coordinates are given for
 /// the top left, top right, bottom left and bottom right corners.
 fn rect_quad(
     target: &Target,
+    view: &StereoView,
     pane: &Pane,
     r: Rect,
     colors: [lytkit_format::Rgba; 4],
     uv: [[[f32; 2]; 3]; 4],
 ) -> [Vertex; 4] {
-    let m = pane.global_matrix();
+    let m = eye_matrix(pane, view);
     let alpha = pane.global_alpha();
     let corner = |x: f32, y: f32, i: usize| {
         let c = colors[i];

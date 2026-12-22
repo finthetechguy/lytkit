@@ -93,3 +93,37 @@ fn every_corpus_layout_renders() {
     );
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
 }
+
+/// The wrench on the settings top screen sits at Z = 5, so a left-eye render moves it right.
+#[test]
+fn raised_panes_shift_for_an_eye() {
+    use lytkit_runtime::{Eye, StereoView};
+    let root = require_corpus!();
+    let data = std::fs::read(root.join("settings/up_LZ.bin")).expect("archive exists");
+    let res = Resources::new(DarcAccessor::read(&data).expect("archive reads"));
+    // The middle column of the wrench, weighted by brightness.
+    let middle = |eye| {
+        let mut layout = Layout::create(&res, "TopText_U_00").expect("layout loads");
+        let icon = layout.pane_index("IconTop_00").expect("pane exists");
+        assert_eq!(layout.panes()[icon].translate.z, 5.0);
+        for pane in layout.panes_mut() {
+            if pane.material().is_some() && pane.index() != icon {
+                pane.alpha = 0;
+            }
+        }
+        let mut scene = Scene::new();
+        scene.view = StereoView::new(eye, 1.0);
+        scene.push(layout, &res, Default::default());
+        let mut target = Target::for_screen(Screen::Top);
+        scene.render(&mut target);
+        let (mut sum, mut total) = (0.0, 0.0);
+        for (i, px) in target.pixels().chunks(4).enumerate() {
+            let light = f64::from(px[0]) + f64::from(px[1]) + f64::from(px[2]);
+            sum += light * (i % target.width()) as f64;
+            total += light;
+        }
+        sum / total
+    };
+    let moved = middle(Eye::Left) - middle(Eye::None);
+    assert!((moved - 1.2866).abs() < 0.05, "{moved}");
+}

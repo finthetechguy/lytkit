@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use lytkit_format::{Rgba, Vec2};
-use lytkit_runtime::{Layout, Resources};
+use lytkit_runtime::{Layout, Resources, StereoView};
 
 use crate::draw::Renderer;
 use crate::raster::ColorRounding;
@@ -29,6 +29,8 @@ pub struct Scene<'a> {
     pub bounding_outline: Option<Rgba>,
     /// How vertex colours are rounded; nearest by default.
     pub color_rounding: ColorRounding,
+    /// The eye to draw for; one image without shifts by default.
+    pub view: StereoView,
     /// The layouts, drawn first to last.
     pub layers: Vec<Layer<'a>>,
 }
@@ -40,6 +42,7 @@ impl<'a> Scene<'a> {
             clear: Some(Rgba::new(0, 0, 0, 255)),
             bounding_outline: None,
             color_rounding: ColorRounding::Nearest,
+            view: StereoView::default(),
             layers: Vec::new(),
         }
     }
@@ -75,6 +78,7 @@ impl<'a> Scene<'a> {
             };
             renderer.bounding_outline = self.bounding_outline;
             renderer.color_rounding = self.color_rounding;
+            renderer.view = self.view;
             renderer.render(&layer.layout, target);
         }
         target.make_opaque();
@@ -86,7 +90,7 @@ mod tests {
     use super::*;
     use crate::target::Screen;
     use alloc::sync::Arc;
-    use lytkit_runtime::DarcAccessor;
+    use lytkit_runtime::{DarcAccessor, Eye};
     use lytkit_testkit::fixtures;
 
     fn resources() -> Resources {
@@ -141,6 +145,39 @@ mod tests {
         two.render(&mut c);
         assert_ne!(c, a);
         assert_ne!(c, b);
+    }
+
+    #[test]
+    fn eyes_shift_panes_by_depth() {
+        let res = resources();
+        // The picture alone, at a depth and moved sideways.
+        let draw = |z: f32, x: f32, eye: Eye| {
+            let mut lyt = layout();
+            for name in ["T_Text", "W_Window"] {
+                lyt.find_pane_mut(name).unwrap().visible = false;
+            }
+            let pic = lyt.find_pane_mut("P_Picture").unwrap();
+            pic.translate.z = z;
+            pic.translate.x += x;
+            // The root turns its children, so sideways here is sideways on the screen only when upright.
+            lyt.panes_mut()[0].rotate = Default::default();
+            let mut scene = Scene::new();
+            scene.view = StereoView::new(eye, 1.0);
+            scene.push(lyt, &res, Vec2::default());
+            let mut target = Target::for_screen(Screen::Top);
+            scene.render(&mut target);
+            target
+        };
+        let worst = |a: &Target, b: &Target| {
+            let pairs = a.pixels().iter().zip(b.pixels());
+            pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+        };
+        let plain = draw(5.0, 0.0, Eye::None);
+        // At Z = 5 and a full slider, each eye moves the pane by 1.2866 units.
+        assert!(worst(&draw(5.0, 0.0, Eye::Left), &draw(5.0, 1.2866, Eye::None)) <= 1);
+        assert!(worst(&draw(5.0, 0.0, Eye::Right), &draw(5.0, -1.2866, Eye::None)) <= 1);
+        assert_ne!(draw(5.0, 0.0, Eye::Left), plain);
+        assert_eq!(draw(0.0, 0.0, Eye::Left), plain);
     }
 
     #[test]
