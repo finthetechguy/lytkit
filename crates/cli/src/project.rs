@@ -85,7 +85,7 @@ pub(crate) fn check(source: &Path) -> Result<(), String> {
             println!("no warnings");
             Ok(())
         }
-        n => Err(format!("{n} warnings")),
+        n => Err(format!("warnings found: {n}")),
     }
 }
 
