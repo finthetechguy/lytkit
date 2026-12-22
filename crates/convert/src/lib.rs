@@ -15,8 +15,8 @@ pub use animation::{animation_from_toml, animation_to_toml, bclan_to_toml, toml_
 pub use font::{FontChar, FontExport, bcfnt_to_pngs, font_to_pngs, format_char_list};
 pub use layout::{bclyt_to_toml, layout_from_toml, layout_to_toml, toml_to_bclyt};
 pub use texture::{
-    bclim_to_png, decode_png, encode_png, format_from_name, format_name, png_to_bclim,
-    png_to_texture, replace_bclim, replace_texture, texture_to_png,
+    bclim_to_png, decode_png, encode_png, format_from_name, format_name, loses_colour,
+    png_to_bclim, png_to_texture, replace_bclim, replace_texture, texture_to_png,
 };
 
 /// Why a conversion failed.

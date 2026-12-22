@@ -62,6 +62,7 @@ pub(crate) fn patch(
     let stored = fs::read(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
     let patched = patch.apply(&stored).map_err(|e| e.to_string())?;
     patched.changed.iter().for_each(|s| outln!("{s}"));
+    patched.warnings.iter().for_each(|w| errln!("warning: {w}"));
     warn(&patched.darc);
     outln!(
         "archive: {} -> {} bytes ({:+})",

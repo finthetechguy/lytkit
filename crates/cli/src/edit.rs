@@ -27,9 +27,12 @@ pub(crate) fn retexture(
             .split_once('=')
             .ok_or_else(|| format!("expected NAME=file.png, got `{spec}`"))?;
         let png = fs::read(file_path).map_err(|e| format!("{file_path}: {e}"))?;
-        let path = edit::retexture(&mut darc, name, &png, target_format)
+        let done = edit::retexture(&mut darc, name, &png, target_format)
             .map_err(|e| format!("{}: {e}", archive.display()))?;
-        outln!("replaced {path}");
+        if let Some(warning) = done.warning {
+            errln!("warning: {warning}");
+        }
+        outln!("replaced {}", done.path);
     }
 
     write_archive(&darc, loaded.compression, out.unwrap_or(archive))

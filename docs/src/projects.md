@@ -72,6 +72,8 @@ lytkit patch ui_LZ.bin --patch patch.toml -o out/ui_LZ.bin
 
 A colour written without alpha, such as `#FF6600`, keeps the alpha stored in the material.
 
+A `retexture` to a format without colour, such as `la8` or `l8`, prints a warning when the PNG has colour.
+
 `patch` prints the size change of each changed file and of the archive.
 
 ## Check names

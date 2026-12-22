@@ -74,6 +74,8 @@ pub struct Patched {
     pub changed: Vec<FileSize>,
     /// Size of the archive file before the patch.
     pub old_size: usize,
+    /// Edits that applied but lost part of the input.
+    pub warnings: Vec<String>,
 }
 
 impl Patch {
@@ -96,8 +98,9 @@ impl Patch {
     pub fn apply(&self, stored: &[u8]) -> Result<Patched, Error> {
         let (original, compression) = read_darc(stored)?;
         let mut darc = original.clone();
+        let mut warnings = Vec::new();
         for edit in &self.edits {
-            apply(&mut darc, edit)?;
+            warnings.extend(apply(&mut darc, edit)?);
         }
         let (data, _) = finish(&darc, Some(stored), compression)?;
         Ok(Patched {
@@ -105,14 +108,18 @@ impl Patch {
             data,
             darc,
             old_size: stored.len(),
+            warnings,
         })
     }
 }
 
-fn apply(darc: &mut Darc, change: &Edit) -> Result<(), Error> {
+// Returns the warning of the edit, if any.
+fn apply(darc: &mut Darc, change: &Edit) -> Result<Option<String>, Error> {
     match change {
-        Edit::Replace { path, file } => edit::replace(darc, path, read_file(file)?),
-        Edit::SetText { layout, pane, text } => edit::set_text(darc, layout, pane, text).map(drop),
+        Edit::Replace { path, file } => edit::replace(darc, path, read_file(file)?).map(|()| None),
+        Edit::SetText { layout, pane, text } => {
+            edit::set_text(darc, layout, pane, text).map(|_| None)
+        }
         Edit::Recolor {
             layout,
             material,
@@ -124,7 +131,7 @@ fn apply(darc: &mut Darc, change: &Edit) -> Result<(), Error> {
             }
             let white = white.as_deref().map(edit::parse_color).transpose()?;
             let black = black.as_deref().map(edit::parse_color).transpose()?;
-            edit::recolor(darc, layout, material, white, black).map(drop)
+            edit::recolor(darc, layout, material, white, black).map(|_| None)
         }
         Edit::Retexture {
             texture,
@@ -138,7 +145,7 @@ fn apply(darc: &mut Darc, change: &Edit) -> Result<(), Error> {
                         .ok_or_else(|| Error::Edit(format!("unknown texture format `{n}`")))
                 })
                 .transpose()?;
-            edit::retexture(darc, texture, &read_file(file)?, format).map(drop)
+            Ok(edit::retexture(darc, texture, &read_file(file)?, format)?.warning)
         }
     }
 }

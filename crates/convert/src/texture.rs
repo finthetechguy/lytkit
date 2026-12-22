@@ -56,6 +56,18 @@ fn unsupported_color(color: ColorType, depth: BitDepth) -> Error {
     Error::Unsupported(format!("PNG colour {color:?} with bit depth {depth:?}"))
 }
 
+/// Whether writing `image` as `format` turns visible colour into grey or nothing.
+pub fn loses_colour(image: &Image, format: TextureFormat) -> bool {
+    use TextureFormat::{A4, A8, L4, L8, La4, La8};
+    matches!(format, L8 | L4 | La8 | La4 | A8 | A4)
+        && image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|&[r, g, b, a]| a != 0 && (r != g || g != b))
+}
+
 /// Encodes an RGBA8 image as PNG bytes.
 pub fn encode_png(image: &Image) -> Result<Vec<u8>, Error> {
     let need = image

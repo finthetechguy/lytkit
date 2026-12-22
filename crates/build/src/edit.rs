@@ -1,8 +1,8 @@
 //! Single edits to the files of an archive.
 
 use lytkit_archive::Darc;
-use lytkit_convert::replace_bclim;
-use lytkit_format::{Layout, Rgba, TextureFormat};
+use lytkit_convert::{decode_png, format_name, loses_colour, replace_bclim};
+use lytkit_format::{Layout, Rgba, Texture, TextureFormat};
 
 use crate::Error;
 
@@ -12,18 +12,38 @@ pub fn replace(darc: &mut Darc, path: &str, data: Vec<u8>) -> Result<(), Error> 
         .map_err(|_| Error::Edit(format!("no file `{path}` in the archive")))
 }
 
-/// Replaces a texture with a PNG image and returns the path of the texture.
+/// A replaced texture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Retextured {
+    /// Path of the texture.
+    pub path: String,
+    /// Set when the texture format cannot hold the colour of the PNG.
+    pub warning: Option<String>,
+}
+
+/// Replaces a texture with a PNG image.
 pub fn retexture(
     darc: &mut Darc,
     name: &str,
     png: &[u8],
     format: Option<TextureFormat>,
-) -> Result<String, Error> {
+) -> Result<Retextured, Error> {
     let path = find(darc, name, ".bclim", "texture")?;
+    let mut warning = None;
     edit_file(darc, &path, |data| {
+        let original = Texture::read(data).map_err(|e| e.to_string())?;
+        let target = format.unwrap_or(original.format);
+        let image = decode_png(png).map_err(|e| e.to_string())?;
+        if loses_colour(&image, target) {
+            let target = format_name(target).unwrap_or("unknown");
+            warning = Some(format!(
+                "{path}: `{target}` has no colour, so the colour of the PNG is lost"
+            ));
+        }
         replace_bclim(data, png, format).map_err(|e| e.to_string())
     })?;
-    Ok(path)
+    Ok(Retextured { path, warning })
 }
 
 /// A colour to set, which may leave alpha out.

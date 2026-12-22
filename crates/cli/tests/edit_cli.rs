@@ -125,6 +125,36 @@ fn retexture_replaces_entry_and_preserves_lz11() {
 }
 
 #[test]
+fn retexture_warns_when_colour_is_lost() {
+    let dir = fixture_dir("retexture_grey");
+    let png_path = dir.join("red.png");
+    let file = fs::File::create(&png_path).unwrap();
+    let mut red = png::Encoder::new(file, 8, 8);
+    red.set_color(png::ColorType::Rgb);
+    red.set_depth(png::BitDepth::Eight);
+    let pixels = [255, 0, 0].repeat(64);
+    red.write_header()
+        .unwrap()
+        .write_image_data(&pixels)
+        .unwrap();
+
+    let spec = format!("texture_09={}", png_path.to_str().unwrap());
+    for (format, warns) in [("la8", true), ("rgba8", false)] {
+        let (ok, _, err) = run(&[
+            "retexture",
+            &path(&dir, "archive.arc"),
+            &spec,
+            "--format",
+            format,
+            "--out",
+            &path(&dir, "out.arc"),
+        ]);
+        assert!(ok, "{err}");
+        assert_eq!(err.contains("has no colour"), warns, "{err}");
+    }
+}
+
+#[test]
 fn recolor_updates_material_colors() {
     let dir = fixture_dir("recolor");
     let old = fixtures::layout().materials()[0].clone();
