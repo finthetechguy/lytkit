@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use libfuzzer_sys::fuzz_target;
-use lytkit_archive::{Darc, Node};
+use lytkit_archive::{Compression, Darc, Node, lz10, lz11};
 use lytkit_render::{StageRenderer, Target};
 use lytkit_runtime::{
     Binding, ButtonManager, DarcAccessor, Error, InputState, Keys, PlayMode, Resources, Stage,
@@ -80,7 +80,13 @@ fn play(darc: &Darc) -> Result<(), Error> {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let Ok((mut darc, _)) = Darc::read_container(data) else {
+    // Compressed data can claim far more than it holds.
+    let raw = match Compression::detect(data) {
+        Compression::Lz11 => lz11::decode_with_limit(data, 8 << 20),
+        Compression::Lz10 => lz10::decode_with_limit(data, 8 << 20),
+        _ => Ok(data.to_vec()),
+    };
+    let Ok(mut darc) = raw.and_then(|raw| Darc::read(&raw)) else {
         return;
     };
     // Large pictures only cost time here, and their own target covers them.
