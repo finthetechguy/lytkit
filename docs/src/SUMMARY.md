@@ -11,3 +11,4 @@
 - [Fonts](fonts.md)
 - [Runtime behaviour](runtime.md)
 - [Rendering](rendering.md)
+- [Projects and mods](projects.md)
