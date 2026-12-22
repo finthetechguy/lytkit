@@ -164,14 +164,14 @@ impl TevProgram {
             prev = [out_rgb[0], out_rgb[1], out_rgb[2], out_a];
 
             buffer = next_buffer;
-            if i < 4 {
-                if let Some(next) = self.stages.get(i + 1) {
-                    if next.color.save_to_buffer {
-                        next_buffer[..3].copy_from_slice(&out_rgb);
-                    }
-                    if next.alpha.save_to_buffer {
-                        next_buffer[3] = out_a;
-                    }
+            if i < 4
+                && let Some(next) = self.stages.get(i + 1)
+            {
+                if next.color.save_to_buffer {
+                    next_buffer[..3].copy_from_slice(&out_rgb);
+                }
+                if next.alpha.save_to_buffer {
+                    next_buffer[3] = out_a;
                 }
             }
         }

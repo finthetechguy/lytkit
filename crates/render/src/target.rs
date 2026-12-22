@@ -95,14 +95,14 @@ impl Target {
 
     /// Sets every pixel to `color`.
     pub fn clear(&mut self, color: Rgba) {
-        for px in self.pixels.chunks_exact_mut(4) {
+        for px in self.pixels.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&[color.r, color.g, color.b, color.a]);
         }
     }
 
     /// Makes every pixel opaque. The screen shows colour only, whatever alpha blending left behind.
     pub fn make_opaque(&mut self) {
-        for px in self.pixels.chunks_exact_mut(4) {
+        for px in self.pixels.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
     }

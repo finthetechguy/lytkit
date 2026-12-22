@@ -18,12 +18,12 @@ pub fn bytes_to_hex(bytes: &[u8]) -> String {
 
 /// Decodes hexadecimal text into bytes.
 pub fn hex_to_bytes(hex: &str) -> Result<Vec<u8>, Error> {
-    if hex.len() % 2 != 0 {
+    if !hex.len().is_multiple_of(2) {
         return Err(Error::InvalidToml("hex string has odd length".into()));
     }
     let mut out = Vec::with_capacity(hex.len() / 2);
     let bytes = hex.as_bytes();
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let hi = hex_nibble(pair[0])?;
         let lo = hex_nibble(pair[1])?;
         out.push(hi << 4 | lo);
@@ -141,10 +141,8 @@ impl NameDoc {
     pub fn from_fixed<const N: usize>(name: &FixedName<N>) -> Self {
         let len = name.0.iter().position(|&b| b == 0).unwrap_or(N);
         let tail_zero = name.0[len..].iter().all(|&b| b == 0);
-        if tail_zero {
-            if let Ok(text) = std::str::from_utf8(&name.0[..len]) {
-                return NameDoc::Text(text.to_owned());
-            }
+        if tail_zero && let Ok(text) = std::str::from_utf8(&name.0[..len]) {
+            return NameDoc::Text(text.to_owned());
         }
         NameDoc::Raw {
             hex: bytes_to_hex(&name.0),

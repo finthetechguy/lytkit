@@ -563,10 +563,10 @@ fn target_name(tag: [u8; 4], target: u8) -> Option<&'static str> {
 }
 
 fn target_index(tag: [u8; 4], name: &str) -> Result<u8, Error> {
-    if let Some(table) = target_table(tag) {
-        if let Some(idx) = table.iter().position(|&t| t == name) {
-            return Ok(idx as u8);
-        }
+    if let Some(table) = target_table(tag)
+        && let Some(idx) = table.iter().position(|&t| t == name)
+    {
+        return Ok(idx as u8);
     }
     let tag_text = String::from_utf8_lossy(&tag);
     Err(Error::InvalidToml(format!(

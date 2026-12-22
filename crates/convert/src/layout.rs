@@ -84,28 +84,28 @@ impl NameMaps {
     }
 
     fn texture_ref(&self, index: u16) -> NameRef {
-        if let Some(name) = self.textures.get(usize::from(index)) {
-            if self.texture_counts.get(name) == Some(&1) {
-                return NameRef::Name(name.clone());
-            }
+        if let Some(name) = self.textures.get(usize::from(index))
+            && self.texture_counts.get(name) == Some(&1)
+        {
+            return NameRef::Name(name.clone());
         }
         NameRef::Index(index)
     }
 
     fn font_ref(&self, index: u16) -> NameRef {
-        if let Some(name) = self.fonts.get(usize::from(index)) {
-            if self.font_counts.get(name) == Some(&1) {
-                return NameRef::Name(name.clone());
-            }
+        if let Some(name) = self.fonts.get(usize::from(index))
+            && self.font_counts.get(name) == Some(&1)
+        {
+            return NameRef::Name(name.clone());
         }
         NameRef::Index(index)
     }
 
     fn material_ref(&self, index: u16) -> NameRef {
-        if let Some(Some(name)) = self.materials.get(usize::from(index)) {
-            if self.material_counts.get(name) == Some(&1) {
-                return NameRef::Name(name.clone());
-            }
+        if let Some(Some(name)) = self.materials.get(usize::from(index))
+            && self.material_counts.get(name) == Some(&1)
+        {
+            return NameRef::Name(name.clone());
         }
         NameRef::Index(index)
     }
@@ -406,10 +406,10 @@ fn is_canonical_order(order: &[String]) -> bool {
         let Some(idx) = CANONICAL_ORDER.iter().position(|&c| c == item) else {
             return false;
         };
-        if let Some(prev) = last_idx {
-            if idx <= prev {
-                return false;
-            }
+        if let Some(prev) = last_idx
+            && idx <= prev
+        {
+            return false;
         }
         last_idx = Some(idx);
     }
@@ -909,12 +909,12 @@ fn encode_text_units(units: &[u16]) -> (Option<String>, Option<Vec<u16>>) {
     if units.is_empty() {
         return (Some(String::new()), None);
     }
-    if let Some(body) = units.strip_suffix(&[0]) {
-        if !body.is_empty() && !body.contains(&0) {
-            if let Ok(s) = String::from_utf16(body) {
-                return (Some(s), None);
-            }
-        }
+    if let Some(body) = units.strip_suffix(&[0])
+        && !body.is_empty()
+        && !body.contains(&0)
+        && let Ok(s) = String::from_utf16(body)
+    {
+        return (Some(s), None);
     }
     (None, Some(units.to_vec()))
 }

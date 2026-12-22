@@ -50,7 +50,9 @@ impl TextureImage {
         let alpha_only = matches!(format, TextureFormat::A4 | TextureFormat::A8);
         let texels = image
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| {
                 if alpha_only {
                     [0, 0, 0, p[3]]

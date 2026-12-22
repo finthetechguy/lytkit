@@ -500,7 +500,7 @@ fn read_name(names: &Reader<'_>, offset: usize) -> Result<String> {
     let mut r = names.at(offset)?;
     let raw = r.cstr16()?;
     let endian = r.endian();
-    let units = raw.chunks_exact(2).map(|u| match endian {
+    let units = raw.as_chunks::<2>().0.iter().map(|u| match endian {
         Endian::Little => u16::from_le_bytes([u[0], u[1]]),
         Endian::Big => u16::from_be_bytes([u[0], u[1]]),
     });

@@ -247,7 +247,7 @@ impl<'a> Reader<'a> {
     /// Reads 16-bit units up to a zero unit, and moves past the zero.
     pub fn cstr16(&mut self) -> Result<&'a [u8]> {
         let rest = self.rest();
-        let Some(units) = rest.chunks_exact(2).position(|u| u == [0, 0]) else {
+        let Some(units) = rest.as_chunks::<2>().0.iter().position(|u| *u == [0, 0]) else {
             return Err(self.error(ErrorKind::Invalid("string has no terminating zero")));
         };
         self.pos += units * 2 + 2;

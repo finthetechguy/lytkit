@@ -80,10 +80,10 @@ pub(crate) fn walk(width: usize, height: usize, mut f: impl FnMut(usize, usize, 
 }
 
 fn check(data: &[u8], width: usize, height: usize, bits: usize) -> Result<(), Error> {
-    if width % TILE != 0 || height % TILE != 0 {
+    if !width.is_multiple_of(TILE) || !height.is_multiple_of(TILE) {
         return Err(Error::Size { width, height });
     }
-    if bits != 4 && (bits == 0 || bits % 8 != 0) {
+    if bits != 4 && (bits == 0 || !bits.is_multiple_of(8)) {
         return Err(Error::Bits(bits));
     }
     let need = image_len(width, height, bits);

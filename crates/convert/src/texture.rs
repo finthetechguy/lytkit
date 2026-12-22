@@ -102,12 +102,16 @@ pub fn decode_png(data: &[u8]) -> Result<Image, Error> {
     let pixels = match info.color_type {
         ColorType::Rgba => raw.to_vec(),
         ColorType::Rgb => raw
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|c| [c[0], c[1], c[2], 255])
             .collect(),
         ColorType::Grayscale => raw.iter().flat_map(|&v| [v, v, v, 255]).collect(),
         ColorType::GrayscaleAlpha => raw
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .flat_map(|c| [c[0], c[0], c[0], c[1]])
             .collect(),
         other => {
