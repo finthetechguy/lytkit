@@ -373,6 +373,11 @@ dependencies = [
 [[package]]
 name = "lytkit-build"
 version = "0.0.0"
+dependencies = [
+ "serde",
+ "sha2",
+ "toml",
+]
 
 [[package]]
 name = "lytkit-cli"

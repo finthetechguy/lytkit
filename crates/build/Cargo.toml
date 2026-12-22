@@ -11,6 +11,9 @@ keywords = ["3ds", "layout", "darc", "romfs", "modding"]
 categories = ["game-development"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+toml = "0.8"
 
 [lints]
 workspace = true
