@@ -127,7 +127,8 @@ fn retexture_replaces_entry_and_preserves_lz11() {
 #[test]
 fn recolor_updates_material_colors() {
     let dir = fixture_dir("recolor");
-    let mat_name = fixtures::layout().materials()[0].name.to_str().into_owned();
+    let old = fixtures::layout().materials()[0].clone();
+    let mat_name = old.name.to_str().into_owned();
     let out_arc = dir.join("out.arc");
     let (ok, _, err) = run(&[
         "recolor",
@@ -148,7 +149,7 @@ fn recolor_updates_material_colors() {
     let lyt = Layout::read(&darc.file("blyt/layout.bclyt").unwrap().data).unwrap();
     let m = lyt.material(&mat_name).unwrap();
     assert_eq!(m.white, Rgba::new(0x11, 0x22, 0x33, 0x44));
-    assert_eq!(m.black, Rgba::new(5, 6, 7, 255));
+    assert_eq!(m.black, Rgba::new(5, 6, 7, old.black.a));
 }
 
 #[test]

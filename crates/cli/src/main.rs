@@ -205,10 +205,10 @@ enum Cmd {
         layout: String,
         /// Name of the material.
         material: String,
-        /// White colour as `#RRGGBB`, `#RRGGBBAA`, or `R,G,B[,A]`.
+        /// White colour as `#RRGGBB`, `#RRGGBBAA`, or `R,G,B[,A]`. Alpha is kept when left out.
         #[arg(long)]
         white: Option<String>,
-        /// Black colour as `#RRGGBB`, `#RRGGBBAA`, or `R,G,B[,A]`.
+        /// Black colour as `#RRGGBB`, `#RRGGBBAA`, or `R,G,B[,A]`. Alpha is kept when left out.
         #[arg(long)]
         black: Option<String>,
         /// Output archive path; overwrites the input when omitted.

@@ -70,6 +70,8 @@ file = "Title_In.bclan"
 lytkit patch ui_LZ.bin --patch patch.toml -o out/ui_LZ.bin
 ```
 
+A colour written without alpha, such as `#FF6600`, keeps the alpha stored in the material.
+
 `patch` prints the size change of each changed file and of the archive.
 
 ## Check names

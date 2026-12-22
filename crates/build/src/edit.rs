@@ -26,13 +26,33 @@ pub fn retexture(
     Ok(path)
 }
 
+/// A colour to set, which may leave alpha out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Color {
+    /// Red.
+    pub r: u8,
+    /// Green.
+    pub g: u8,
+    /// Blue.
+    pub b: u8,
+    /// Alpha, or `None` to keep the stored alpha.
+    pub a: Option<u8>,
+}
+
+impl Color {
+    /// The colour to store in place of `old`.
+    pub fn over(self, old: Rgba) -> Rgba {
+        Rgba::new(self.r, self.g, self.b, self.a.unwrap_or(old.a))
+    }
+}
+
 /// Sets the white and black colours of a material and returns the path of the layout.
 pub fn recolor(
     darc: &mut Darc,
     layout: &str,
     material: &str,
-    white: Option<Rgba>,
-    black: Option<Rgba>,
+    white: Option<Color>,
+    black: Option<Color>,
 ) -> Result<String, Error> {
     let path = find(darc, layout, ".bclyt", "layout")?;
     edit_layout(darc, &path, |layout| {
@@ -40,10 +60,10 @@ pub fn recolor(
             .material_mut(material)
             .ok_or_else(|| format!("material `{material}` not found"))?;
         if let Some(c) = white {
-            found.set_white(c);
+            found.set_white(c.over(found.white));
         }
         if let Some(c) = black {
-            found.set_black(c);
+            found.set_black(c.over(found.black));
         }
         Ok(())
     })?;
@@ -65,7 +85,7 @@ pub fn set_text(darc: &mut Darc, layout: &str, pane: &str, text: &str) -> Result
 }
 
 /// Parses a colour written as `#RRGGBB`, `#RRGGBBAA` or `R,G,B[,A]`.
-pub fn parse_color(s: &str) -> Result<Rgba, Error> {
+pub fn parse_color(s: &str) -> Result<Color, Error> {
     let invalid = || Error::Edit(format!("invalid colour `{s}`"));
     let trimmed = s.trim();
     let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
@@ -82,8 +102,13 @@ pub fn parse_color(s: &str) -> Result<Rgba, Error> {
                 .collect::<Result<_, _>>()?
         };
     match values[..] {
-        [r, g, b] => Ok(Rgba::new(r, g, b, 255)),
-        [r, g, b, a] => Ok(Rgba::new(r, g, b, a)),
+        [r, g, b] => Ok(Color { r, g, b, a: None }),
+        [r, g, b, a] => Ok(Color {
+            r,
+            g,
+            b,
+            a: Some(a),
+        }),
         _ => Err(invalid()),
     }
 }
