@@ -17,6 +17,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use lytkit_archive::{Darc, darc, lz11};
+use lytkit_format::Texture;
 
 /// Inspect and unpack 3DS layout files and archives.
 #[derive(Debug, Parser)]
@@ -312,7 +313,8 @@ pub(crate) struct Input {
 impl Input {
     pub(crate) fn load(path: &Path) -> Result<Input, String> {
         let raw = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        if lz11::is_lz11(&raw) {
+        // A texture starts with pixel data, which can look like the LZ11 byte.
+        if lz11::is_lz11(&raw) && Texture::read(&raw).is_err() {
             let data = lz11::decode(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
             return Ok(Input {
                 data,
