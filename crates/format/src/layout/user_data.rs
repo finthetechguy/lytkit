@@ -1,8 +1,8 @@
 //! The `usd1` section: named values attached to the pane or layout before it.
 //!
 //! The body is a count, a reserved field, then 12-byte entries. Each entry holds a name offset and a data
-//! offset (both from the start of the entry), a value count, a kind and a reserved byte. The data and the
-//! name of each entry follow the table in entry order.
+//! offset (both from the start of the entry), a value count, a kind and a reserved byte. With any string
+//! value, the data and name of each entry follow in turn, otherwise all data comes before all names.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -97,7 +97,11 @@ impl UserData {
             w.u8(e.reserved);
             slots.push((start, name, data));
         }
-        for (i, (e, (start, name, data))) in self.entries.iter().zip(slots).enumerate() {
+        let in_turn = self
+            .entries
+            .iter()
+            .any(|e| matches!(e.value, UserDataValue::String(_)));
+        for (i, (e, &(start, name, data))) in self.entries.iter().zip(&slots).enumerate() {
             if !matches!(e.value, UserDataValue::String(_)) {
                 w.align(4);
             }
@@ -111,8 +115,16 @@ impl UserData {
                 UserDataValue::Ints(v) => v.iter().for_each(|&x| w.i32(x)),
                 UserDataValue::Floats(v) => v.iter().for_each(|&x| w.f32(x)),
             }
-            w.patch_offset(name, start).context(("entry", i))?;
-            write_cstring(w, &e.name)?;
+            if in_turn {
+                w.patch_offset(name, start).context(("entry", i))?;
+                write_cstring(w, &e.name)?;
+            }
+        }
+        if !in_turn {
+            for (i, (e, &(start, name, _))) in self.entries.iter().zip(&slots).enumerate() {
+                w.patch_offset(name, start).context(("entry", i))?;
+                write_cstring(w, &e.name)?;
+            }
         }
         w.align(4);
         Ok(())
@@ -182,6 +194,25 @@ mod tests {
                 reserved: 0
             }
         );
+        let mut w = Writer::new(Endian::Little);
+        data.write(&mut w).unwrap();
+        assert_eq!(w.into_inner(), body);
+    }
+
+    #[test]
+    fn numbers_come_before_names() {
+        let mut body = vec![2, 0, 0, 0];
+        for (name, data, kind) in [(0x20u32, 0x18u32, 1u8), (0x19, 0x10, 2)] {
+            body.extend_from_slice(&name.to_le_bytes());
+            body.extend_from_slice(&data.to_le_bytes());
+            body.extend_from_slice(&[1, 0, kind, 0]);
+        }
+        body.extend_from_slice(&(-2i32).to_le_bytes());
+        body.extend_from_slice(&0.4f32.to_le_bytes());
+        body.extend_from_slice(b"Ruby\0AdjustRate\0");
+        body.resize(body.len().next_multiple_of(4), 0);
+        let data = UserData::read(&mut Reader::new(&body, Endian::Little)).unwrap();
+        assert_eq!(data.entries[1].name, "AdjustRate");
         let mut w = Writer::new(Endian::Little);
         data.write(&mut w).unwrap();
         assert_eq!(w.into_inner(), body);
