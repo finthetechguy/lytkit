@@ -2,9 +2,6 @@
 
 A toolkit for NintendoWare-format layout files. It can read, draw, convert and edit the `.bclyt` layouts found in 3DS software, along with their animations, textures, fonts and archives.
 
-> [!WARNING]  
-> lytkit is still in testing and therefore in pre-release. Some archives may edit or render incorrectly, this will be improved overtime.
-
 ## Features
 
 - **Inspect** layouts, animations, textures, fonts and archives.
