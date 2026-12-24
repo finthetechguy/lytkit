@@ -121,12 +121,20 @@ pub const TEXTURE_FOOTER_SIZE: usize = 0x28;
 ///
 /// Texture headers are read from the footer at the end of the file.
 pub fn identify(data: &[u8]) -> Option<FileId> {
-    if let Some(id) = identify_header(data) {
+    if let Some(id) = identify_header(data).filter(|id| id.kind != FileKind::Texture) {
         return Some(id);
     }
     let footer = data.len().checked_sub(TEXTURE_FOOTER_SIZE)?;
     let id = identify_header(&data[footer..])?;
-    (id.kind == FileKind::Texture).then_some(id)
+    // A compressed stream can end with the magic of an embedded texture.
+    let r = Reader::new(&data[footer..], id.endian);
+    (id.kind == FileKind::Texture
+        && usize::from(r.peek_u16(6).ok()?) == FileHeader::SIZE
+        && r.peek_u32(12).ok()? as usize == data.len()
+        && r.peek_u16(16).ok()? == 1
+        && &data[footer + FileHeader::SIZE..][..4] == b"imag"
+        && r.peek_u32(0x24).ok()? as usize == footer)
+        .then_some(id)
 }
 
 fn identify_header(data: &[u8]) -> Option<FileId> {
@@ -293,15 +301,39 @@ mod tests {
 
     #[test]
     fn identifies_texture_footer() {
-        let mut data = vec![0u8; 0x80];
-        data.extend_from_slice(&header(b"CLIM", [0xff, 0xfe], [0, 0, 2, 2]));
-        data.extend_from_slice(&[0; 0x14]);
-        let id = identify(&data).unwrap();
-        assert_eq!((id.kind, id.flavor), (FileKind::Texture, Flavor::Ctr));
-        // A layout magic in the footer is not a texture.
-        let mut data = vec![0u8; 0x80];
-        data.extend_from_slice(&header(b"CLYT", [0xff, 0xfe], [0, 0, 2, 2]));
-        data.extend_from_slice(&[0; 0x14]);
+        for (magic, endian, flavor) in [
+            (*b"CLIM", Endian::Little, Flavor::Ctr),
+            (*b"FLIM", Endian::Big, Flavor::Cafe),
+        ] {
+            let mut w = Writer::new(endian);
+            w.bytes(&[0x11; 0x80]);
+            w.bytes(&magic);
+            w.u16(0xfeff);
+            w.u16(0x14);
+            w.u32(0x0202_0000);
+            w.u32(0xa8);
+            w.u16(1);
+            w.u16(0);
+            w.bytes(b"imag");
+            w.bytes(&[0; 12]);
+            w.u32(0x80);
+            let data = w.into_inner();
+            let id = identify(&data).unwrap();
+            assert_eq!((id.kind, id.flavor), (FileKind::Texture, flavor));
+            for offset in [0, 6, 12, 16, 20, 36] {
+                let mut bad = data.clone();
+                bad[0x80 + offset] ^= 1;
+                assert!(identify(&bad).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn ignores_texture_magic_in_compressed_data() {
+        let mut data = vec![0x11, 53, 0, 0];
+        data.extend_from_slice(&[0; 20]);
+        data.extend_from_slice(&header(b"CLIM", [0xff, 0xfe], [0, 0, 0, 2]));
+        data.extend_from_slice(&[0; 20]);
         assert!(identify(&data).is_none());
     }
 
