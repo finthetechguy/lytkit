@@ -77,14 +77,14 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "lytkit-archive"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "lytkit-format",
 ]
 
 [[package]]
 name = "lytkit-format"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 
 [[package]]
 name = "lytkit-fuzz"
@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-render"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "libm",
  "lytkit-format",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-runtime"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "libm",
  "lytkit-archive",
@@ -118,7 +118,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-texture"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "lytkit-format",
 ]
