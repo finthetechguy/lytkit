@@ -380,7 +380,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "lytkit-archive"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "lytkit-format",
  "lytkit-testkit",
@@ -388,7 +388,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-build"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "lytkit-archive",
  "lytkit-convert",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-cli"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "clap",
  "lytkit-archive",
@@ -417,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-convert"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "lytkit-format",
  "lytkit-testkit",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-ffi"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "lytkit-format",
  "lytkit-render",
@@ -439,14 +439,14 @@ dependencies = [
 
 [[package]]
 name = "lytkit-format"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "lytkit-testkit",
 ]
 
 [[package]]
 name = "lytkit-render"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "criterion",
  "libm",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-runtime"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "libm",
  "lytkit-archive",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-testkit"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "lytkit-archive",
@@ -479,7 +479,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-texture"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "lytkit-format",
  "lytkit-testkit",
