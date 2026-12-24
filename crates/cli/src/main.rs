@@ -45,7 +45,7 @@ struct Cli {
 enum Cmd {
     /// Show a summary of a layout, animation, texture, font or archive.
     Info {
-        /// The file: raw, `.arc`, or LZ10 or LZ11 data such as `*_LZ.bin`.
+        /// The file: raw, `.arc`, or BLZ, LZ10 or LZ11 data such as `*_LZ.bin`.
         file: PathBuf,
         /// Print JSON.
         #[arg(long)]
@@ -112,7 +112,7 @@ enum Cmd {
         /// An archive, a `project.toml` file or a project folder.
         source: PathBuf,
     },
-    /// Compress a file as LZ11 or LZ10.
+    /// Compress a file as LZ11, LZ10 or BLZ.
     Compress {
         /// The file to compress.
         input: PathBuf,
@@ -122,8 +122,11 @@ enum Cmd {
         /// Write LZ10 in place of LZ11.
         #[arg(long)]
         lz10: bool,
+        /// Write backward LZ data.
+        #[arg(long, conflicts_with = "lz10")]
+        blz: bool,
     },
-    /// Decompress LZ10 or LZ11 data.
+    /// Decompress BLZ, LZ10 or LZ11 data.
     Decompress {
         /// The compressed file.
         input: PathBuf,
@@ -250,7 +253,12 @@ fn main() -> ExitCode {
             out,
         } => project::patch(&archive, &replacements, patch.as_deref(), &out),
         Cmd::Check { source } => project::check(&source),
-        Cmd::Compress { input, out, lz10 } => archive::compress(&input, &out, lz10),
+        Cmd::Compress {
+            input,
+            out,
+            lz10,
+            blz,
+        } => archive::compress(&input, &out, lz10, blz),
         Cmd::Decompress { input, out } => archive::decompress(&input, &out),
         Cmd::Render {
             source,

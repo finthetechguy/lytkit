@@ -13,7 +13,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::{Context, Endian, Error, Reader, Result, Writer, lz10, lz11};
+use crate::{Context, Endian, Error, Reader, Result, Writer, blz, lz10, lz11};
 
 /// The four bytes at the start of a darc archive.
 pub const MAGIC: [u8; 4] = *b"darc";
@@ -79,7 +79,7 @@ pub struct File {
     // Where the data sat in the source archive, so a rewrite keeps the data order.
     pub(crate) order: u64,
     // The source data offset was right after the table, before the first file.
-    pub(crate) early_data: bool,
+    pub(crate) early_align: Option<usize>,
 }
 
 impl File {
@@ -90,7 +90,7 @@ impl File {
             data,
             align: None,
             order: u64::MAX,
-            early_data: false,
+            early_align: None,
         }
     }
 }
@@ -105,12 +105,16 @@ pub enum Compression {
     Lz11,
     /// A darc inside LZ10 data.
     Lz10,
+    /// A darc inside backward LZ data.
+    Blz,
 }
 
 impl Compression {
-    /// The compression that the first byte of `data` names.
+    /// Detects the compression from the header or footer.
     pub fn detect(data: &[u8]) -> Compression {
-        if lz11::is_lz11(data) {
+        if is_blz_container(data) {
+            Compression::Blz
+        } else if lz11::is_lz11(data) {
             Compression::Lz11
         } else if lz10::is_lz10(data) {
             Compression::Lz10
@@ -122,6 +126,7 @@ impl Compression {
     /// Removes the compression from `data`.
     pub fn decode(self, data: &[u8]) -> Result<Cow<'_, [u8]>> {
         Ok(match self {
+            Compression::Blz => Cow::Owned(blz::decode(data).context("blz")?),
             Compression::None => Cow::Borrowed(data),
             Compression::Lz11 => Cow::Owned(lz11::decode(data).context("lz11")?),
             Compression::Lz10 => Cow::Owned(lz10::decode(data).context("lz10")?),
@@ -132,15 +137,32 @@ impl Compression {
     pub fn encode(self, data: Vec<u8>) -> Result<Vec<u8>> {
         match self {
             Compression::None => Ok(data),
+            Compression::Blz => blz::encode(&data),
             Compression::Lz11 => lz11::encode(&data),
             Compression::Lz10 => lz10::encode(&data),
         }
     }
 }
 
-/// True if `data` starts with the darc magic.
+/// True if `data` starts with the darc magic outside a BLZ stream.
 pub fn is_darc(data: &[u8]) -> bool {
-    data.starts_with(&MAGIC)
+    data.starts_with(&MAGIC) && !is_blz_container(data)
+}
+
+fn is_blz_container(data: &[u8]) -> bool {
+    // A plain darc can end with a BLZ file.
+    if data.starts_with(&MAGIC)
+        && data.len() >= HEADER_SIZE
+        && let Some(endian) = Endian::from_bom([data[4], data[5]])
+    {
+        let r = Reader::new(data, endian);
+        if r.peek_u16(6).ok() == Some(HEADER_SIZE as u16)
+            && r.peek_u32(12).is_ok_and(|size| size as usize == data.len())
+        {
+            return false;
+        }
+    }
+    blz::is_blz(data)
 }
 
 // Directory names that only stand for "this directory" in paths.
@@ -227,7 +249,7 @@ impl Darc {
                     data: bytes.to_vec(),
                     align: None,
                     order: u64::from(a),
-                    early_data: false,
+                    early_align: None,
                 };
                 if let Some((dir, _)) = stack.last_mut() {
                     dir.children.push(Node::File(file));
@@ -248,7 +270,7 @@ impl Darc {
         Ok(darc)
     }
 
-    /// Reads a darc archive that may be wrapped in LZ10 or LZ11 data.
+    /// Reads a darc archive that may be wrapped in BLZ, LZ10 or LZ11 data.
     pub fn read_container(data: &[u8]) -> Result<(Darc, Compression)> {
         let compression = Compression::detect(data);
         Ok((Darc::read(&compression.decode(data)?)?, compression))
@@ -348,16 +370,14 @@ impl Darc {
             offsets[i] = pos;
             pos += f.data.len();
         }
-        let early = table_end.next_multiple_of(0x20);
         let first_data = files.iter().find(|(_, f)| !f.data.is_empty());
-        // An early offset is only kept while it still sits before the data.
         let data_offset = match files.first() {
-            Some(&(i, f))
-                if !f.early_data || first_data.is_some_and(|&(d, _)| offsets[d] <= early) =>
-            {
-                offsets[i]
-            }
-            _ => early,
+            Some(&(i, f)) => f
+                .early_align
+                .map(|align| table_end.next_multiple_of(align))
+                .filter(|&early| first_data.is_none_or(|&(d, _)| early < offsets[d]))
+                .unwrap_or(offsets[i]),
+            None => table_end.next_multiple_of(0x20),
         };
 
         let mut w = Writer::new(self.endian);
@@ -534,13 +554,14 @@ fn keep_layout(root: &mut Dir, table_end: usize, data_offset: usize) {
             first = first.min(f.order);
         }
     });
-    let early_data =
-        data_offset == table_end.next_multiple_of(0x20) && (data_offset as u64) < first;
+    let early_align = [0x20, 4].into_iter().find(|&align| {
+        (data_offset as u64) < first && data_offset == table_end.next_multiple_of(align)
+    });
     visit_files(root, &mut |f| {
         f.align = aligns
             .get(&extension(&f.name).to_ascii_lowercase())
             .copied();
-        f.early_data = early_data;
+        f.early_align = early_align;
     });
 }
 
@@ -724,6 +745,23 @@ mod tests {
         assert!(darc.file("blyt/missing").is_none());
         assert!(darc.file("b.bin/x").is_none());
         darc.clone().file_mut("blyt/a.bclyt").unwrap().data.clear();
+    }
+
+    #[test]
+    fn plain_darc_ending_in_blz() {
+        let packed = blz::encode(&[0; 256]).unwrap();
+        let mut darc = Darc::new();
+        darc.add("last.blz", packed).unwrap();
+        let raw = darc.write().unwrap();
+        assert!(is_darc(&raw));
+        assert_eq!(Compression::detect(&raw), Compression::None);
+    }
+
+    #[test]
+    fn blz_with_a_darc_prefix() {
+        let packed = b"darc\xff\xfe\x1c\x00\xf0abc\x10\xff\xff\xff\x11\0\0\x0b\x04\0\0\0";
+        assert!(!is_darc(packed));
+        assert_eq!(Compression::detect(packed), Compression::Blz);
     }
 
     #[test]
@@ -921,9 +959,11 @@ mod tests {
         darc.file_mut("a.bin").unwrap().align = Some(0x100);
         let mut bytes = darc.write().unwrap();
         let table_len = u32::from_le_bytes(bytes[0x14..0x18].try_into().unwrap()) as usize;
-        let early = (HEADER_SIZE + table_len).next_multiple_of(0x20) as u32;
-        bytes[0x18..0x1c].copy_from_slice(&early.to_le_bytes());
-        assert_eq!(Darc::read(&bytes).unwrap().write().unwrap(), bytes);
+        for align in [4, 0x20] {
+            let early = (HEADER_SIZE + table_len).next_multiple_of(align) as u32;
+            bytes[0x18..0x1c].copy_from_slice(&early.to_le_bytes());
+            assert_eq!(Darc::read(&bytes).unwrap().write().unwrap(), bytes);
+        }
     }
 
     #[test]

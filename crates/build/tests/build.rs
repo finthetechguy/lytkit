@@ -104,3 +104,21 @@ fn a_changed_original_is_an_error() {
     fs::write(dir.join(original), b"other").unwrap();
     assert!(build(&dir, Options::default()).is_err());
 }
+
+#[test]
+fn blz_project_keeps_compression_after_an_edit() {
+    use lytkit_archive::Compression;
+    let mut darc = Darc::new();
+    darc.add("file.bin", vec![1; 1024]).unwrap();
+    let packed = darc.write_container(Compression::Blz).unwrap();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("build/blz");
+    let _ = fs::remove_dir_all(&dir);
+    let manifest = unpack(&packed, &dir).unwrap();
+    assert_eq!(build(&dir, Options::default()).unwrap().data, packed);
+    let entry = &manifest.entries[0];
+    fs::write(dir.join(entry.source.as_ref().unwrap()), [2; 1024]).unwrap();
+    let rebuilt = build(&dir, Options::default()).unwrap();
+    let (edited, kind) = Darc::read_container(&rebuilt.data).unwrap();
+    assert_eq!(kind, Compression::Blz);
+    assert_eq!(edited.file("file.bin").unwrap().data, [2; 1024]);
+}
