@@ -79,7 +79,7 @@ pub struct File {
     // Where the data sat in the source archive, so a rewrite keeps the data order.
     pub(crate) order: u64,
     // The source data offset was right after the table, before the first file.
-    pub(crate) early_data: bool,
+    pub(crate) early_align: Option<usize>,
 }
 
 impl File {
@@ -90,7 +90,7 @@ impl File {
             data,
             align: None,
             order: u64::MAX,
-            early_data: false,
+            early_align: None,
         }
     }
 }
@@ -227,7 +227,7 @@ impl Darc {
                     data: bytes.to_vec(),
                     align: None,
                     order: u64::from(a),
-                    early_data: false,
+                    early_align: None,
                 };
                 if let Some((dir, _)) = stack.last_mut() {
                     dir.children.push(Node::File(file));
@@ -348,16 +348,14 @@ impl Darc {
             offsets[i] = pos;
             pos += f.data.len();
         }
-        let early = table_end.next_multiple_of(0x20);
         let first_data = files.iter().find(|(_, f)| !f.data.is_empty());
-        // An early offset is only kept while it still sits before the data.
         let data_offset = match files.first() {
-            Some(&(i, f))
-                if !f.early_data || first_data.is_some_and(|&(d, _)| offsets[d] <= early) =>
-            {
-                offsets[i]
-            }
-            _ => early,
+            Some(&(i, f)) => f
+                .early_align
+                .map(|align| table_end.next_multiple_of(align))
+                .filter(|&early| first_data.is_none_or(|&(d, _)| early < offsets[d]))
+                .unwrap_or(offsets[i]),
+            None => table_end.next_multiple_of(0x20),
         };
 
         let mut w = Writer::new(self.endian);
@@ -534,13 +532,14 @@ fn keep_layout(root: &mut Dir, table_end: usize, data_offset: usize) {
             first = first.min(f.order);
         }
     });
-    let early_data =
-        data_offset == table_end.next_multiple_of(0x20) && (data_offset as u64) < first;
+    let early_align = [0x20, 4].into_iter().find(|&align| {
+        (data_offset as u64) < first && data_offset == table_end.next_multiple_of(align)
+    });
     visit_files(root, &mut |f| {
         f.align = aligns
             .get(&extension(&f.name).to_ascii_lowercase())
             .copied();
-        f.early_data = early_data;
+        f.early_align = early_align;
     });
 }
 
@@ -921,9 +920,11 @@ mod tests {
         darc.file_mut("a.bin").unwrap().align = Some(0x100);
         let mut bytes = darc.write().unwrap();
         let table_len = u32::from_le_bytes(bytes[0x14..0x18].try_into().unwrap()) as usize;
-        let early = (HEADER_SIZE + table_len).next_multiple_of(0x20) as u32;
-        bytes[0x18..0x1c].copy_from_slice(&early.to_le_bytes());
-        assert_eq!(Darc::read(&bytes).unwrap().write().unwrap(), bytes);
+        for align in [4, 0x20] {
+            let early = (HEADER_SIZE + table_len).next_multiple_of(align) as u32;
+            bytes[0x18..0x1c].copy_from_slice(&early.to_le_bytes());
+            assert_eq!(Darc::read(&bytes).unwrap().write().unwrap(), bytes);
+        }
     }
 
     #[test]
