@@ -1,4 +1,4 @@
-//! Read and write darc archives, and LZ10 and LZ11 data.
+//! Read and write darc archives, and BLZ, LZ10 and LZ11 data.
 
 #![deny(missing_docs)]
 #![no_std]
@@ -6,6 +6,7 @@
 
 extern crate alloc;
 
+pub mod blz;
 pub mod darc;
 mod lz;
 pub mod lz10;

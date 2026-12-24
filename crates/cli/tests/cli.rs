@@ -185,8 +185,14 @@ fn compress_round_trip() {
         fs::read(&unpacked).unwrap(),
         fs::read(dir.join("archive.arc")).unwrap()
     );
+    assert!(run(&["compress", "--blz", &unpacked, "-o", &packed]).0);
+    assert!(run(&["decompress", &packed, "-o", &unpacked]).0);
+    assert_eq!(
+        fs::read(&unpacked).unwrap(),
+        fs::read(dir.join("archive.arc")).unwrap()
+    );
     let (ok, _, err) = run(&["decompress", &path(&dir, "layout.bclyt"), "-o", &unpacked]);
-    assert!(!ok && err.contains("not LZ10 or LZ11 data"));
+    assert!(!ok && err.contains("not BLZ, LZ10 or LZ11 data"));
 }
 
 #[test]

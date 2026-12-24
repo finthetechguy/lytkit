@@ -80,7 +80,7 @@ pub(crate) fn deflate(
     out: &mut Vec<u8>,
     max_run: usize,
     min_dist: usize,
-    push: impl Fn(&mut Vec<u8>, usize, usize),
+    mut push: impl FnMut(&mut Vec<u8>, usize, usize, usize),
 ) {
     let mut finder = MatchFinder::new(src, max_run, min_dist);
     let mut flags_at = 0;
@@ -103,7 +103,7 @@ pub(crate) fn deflate(
         }
         if len >= MIN_RUN {
             out[flags_at] |= 0x80 >> tokens;
-            push(out, len, dist);
+            push(out, len, dist, pos);
             finder.insert_range(pos, pos + len);
             pos += len;
         } else {
