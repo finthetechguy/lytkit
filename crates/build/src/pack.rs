@@ -133,6 +133,7 @@ pub fn build(project: &Path, options: Options) -> Result<Built, Error> {
     let compression = match manifest.archive.compression {
         CompressionKind::None => Compression::None,
         CompressionKind::Lz11 => Compression::Lz11,
+        CompressionKind::Blz => Compression::Blz,
         CompressionKind::Lz10 => Compression::Lz10,
     };
     let (data, unchanged) = finish(&darc, stored.as_deref(), compression)?;

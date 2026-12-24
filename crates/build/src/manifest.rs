@@ -69,12 +69,15 @@ pub enum CompressionKind {
     Lz11,
     /// LZ10.
     Lz10,
+    /// Backward LZ.
+    Blz,
 }
 
 impl From<Compression> for CompressionKind {
     fn from(compression: Compression) -> Self {
         match compression {
             Compression::Lz11 => CompressionKind::Lz11,
+            Compression::Blz => CompressionKind::Blz,
             Compression::Lz10 => CompressionKind::Lz10,
             _ => CompressionKind::None,
         }

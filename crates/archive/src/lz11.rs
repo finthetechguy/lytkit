@@ -128,7 +128,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn push_match(out: &mut Vec<u8>, len: usize, dist: usize) {
+fn push_match(out: &mut Vec<u8>, len: usize, dist: usize, _: usize) {
     let d = dist - 1;
     if len > 0x110 {
         let v = len - 0x111;
