@@ -25,6 +25,7 @@ use crate::texture::{Sampler, TextureImage};
 pub struct MaterialShader {
     samplers: Vec<Sampler>,
     tev: TevProgram,
+    cafe: Option<crate::cafe::Combiner>,
     blend: BlendState,
     rounding: ColorRounding,
 }
@@ -34,6 +35,7 @@ impl MaterialShader {
     pub fn new(samplers: Vec<Sampler>, tev: TevProgram, blend: BlendState) -> MaterialShader {
         MaterialShader {
             samplers,
+            cafe: None,
             tev,
             blend,
             rounding: ColorRounding::Nearest,
@@ -56,7 +58,11 @@ impl Shader for MaterialShader {
         for (slot, sampler) in tex.iter_mut().zip(&self.samplers) {
             *slot = sampler.sample_rounded(frag, self.rounding);
         }
-        let out = self.tev.run(frag.color, &tex);
+        let out = if let Some(c) = &self.cafe {
+            c.run(frag.color, &tex[..self.samplers.len().min(3)])
+        } else {
+            self.tev.run(frag.color, &tex)
+        };
         self.blend
             .passes(out[3])
             .then(|| self.blend.blend(out, dst))
@@ -186,10 +192,13 @@ impl<'r> Renderer<'r> {
             .and_then(|s| s.image.as_ref())
             .is_some_and(|t| t.is_luminance());
         let tev = TevProgram::new(file, state, luminance);
-        Some(
-            MaterialShader::new(samplers, tev, BlendState::new(file))
-                .with_color_rounding(self.color_rounding),
-        )
+        let mut shader = MaterialShader::new(samplers, tev, BlendState::new(file))
+            .with_color_rounding(self.color_rounding);
+        shader.cafe = file
+            .cafe
+            .as_ref()
+            .map(|c| crate::cafe::Combiner::new(c, state));
+        Some(shader)
     }
 }
 

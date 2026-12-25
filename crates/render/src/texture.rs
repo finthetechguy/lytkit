@@ -30,6 +30,21 @@ pub struct TextureImage {
 impl TextureImage {
     /// Decodes a texture file.
     pub fn new(texture: &Texture) -> Result<TextureImage, Error> {
+        if texture.gx2().is_some() {
+            let image = lytkit_texture::decode_texture(texture)?;
+            let (width, height) = (image.width, image.height);
+            if width == 0 || height == 0 {
+                return Err(Error::Size { width, height });
+            }
+            return Ok(Self {
+                width,
+                height,
+                padded_width: width,
+                padded_height: height,
+                format: texture.format,
+                texels: image.pixels.as_chunks::<4>().0.to_vec(),
+            });
+        }
         TextureImage::from_data(
             &texture.data,
             usize::from(texture.width),
