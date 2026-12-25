@@ -139,9 +139,9 @@ enum Cmd {
     },
     /// Draw a layout to a PNG.
     Render {
-        /// The `.arc` or `*_LZ.bin` archive, or a folder with `blyt/`, `timg/`, `anim/` and `font/`.
+        /// The `.arc`, `.szs` or `*_LZ.bin` archive, or a folder with `blyt/`, `timg/`, `anim/` and `font/`.
         source: PathBuf,
-        /// Name of the layout, with or without `.bclyt`.
+        /// Name of the layout, with or without `.bclyt` or `.bflyt`.
         layout: String,
         /// The PNG to write. With `--frames`, each frame goes to `<name>_<frame>.png` next to it.
         #[arg(short, long)]

@@ -332,10 +332,9 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Loads `<name>.bclyt`; the extension is optional.
+    /// Loads a BCLYT or BFLYT layout; the extension is optional.
     pub fn create(resources: &Resources, name: &str) -> Result<Layout, Error> {
-        let base = strip_ext(name, ".bclyt");
-        let resource = resources.layout(&alloc::format!("{base}.bclyt"))?;
+        let (base, resource) = load_named(name, ".bclyt", ".bflyt", |path| resources.layout(path))?;
         Ok(Layout::new(resource, base))
     }
 
@@ -524,7 +523,7 @@ impl Layout {
         true
     }
 
-    /// Loads `<name>.bclan` (the extension is optional) and binds it to this layout.
+    /// Loads a BCLAN or BFLAN animation (the extension is optional) and binds it to this layout.
     ///
     /// Textures the animation names that `resources` cannot find are skipped when it plays.
     pub fn create_animation(
@@ -533,8 +532,7 @@ impl Layout {
         name: &str,
         binding: &Binding,
     ) -> Result<AnimationId, Error> {
-        let base = strip_ext(name, ".bclan");
-        let file = resources.animation(&alloc::format!("{base}.bclan"))?;
+        let (base, file) = load_named(name, ".bclan", ".bflan", |path| resources.animation(path))?;
         self.bind_animation(file, base, binding, |t| resources.texture(t).is_ok())
     }
 
@@ -704,6 +702,25 @@ fn add_panes(node: &PaneNode, parent: Option<usize>, materials: usize, out: &mut
     }
 }
 
+fn load_named<'a, T>(
+    name: &'a str,
+    ctr: &str,
+    cafe: &str,
+    load: impl Fn(&str) -> Result<T, Error>,
+) -> Result<(&'a str, T), Error> {
+    for ext in [ctr, cafe] {
+        let base = strip_ext(name, ext);
+        if base != name {
+            return Ok((base, load(name)?));
+        }
+    }
+    let file = match load(&alloc::format!("{name}{ctr}")) {
+        Err(Error::NotFound(_)) => load(&alloc::format!("{name}{cafe}")),
+        result => result,
+    }?;
+    Ok((name, file))
+}
+
 /// `name` without `ext` at its end, ignoring ASCII case.
 pub(crate) fn strip_ext<'a>(name: &'a str, ext: &str) -> &'a str {
     match name.len().checked_sub(ext.len()) {
@@ -738,6 +755,56 @@ mod tests {
         assert_eq!(b.name(), "layout");
         assert!(Arc::ptr_eq(a.resource(), b.resource()));
         assert!(Layout::create(&res, "missing").is_err());
+    }
+
+    #[test]
+    fn cafe_names_and_ctr_precedence() {
+        let mut file = fixtures::layout();
+        file.blocks.clear();
+        file.header.magic = *b"FLYT";
+        file.header.endian = lytkit_format::Endian::Big;
+        let mut anim = fixtures::animation();
+        anim.blocks.clear();
+        anim.header.magic = *b"FLAN";
+        anim.header.endian = lytkit_format::Endian::Big;
+        let mut archive = lytkit_archive::Sarc::new(lytkit_format::Endian::Big);
+        archive
+            .add("blyt/menu.bflyt", file.write().unwrap())
+            .unwrap();
+        archive
+            .add("anim/open.bflan", anim.write().unwrap())
+            .unwrap();
+        let resources = |archive: &lytkit_archive::Sarc| {
+            Resources::new(DarcAccessor::read(&archive.write().unwrap()).unwrap())
+        };
+        let res = resources(&archive);
+        let mut menu = Layout::create(&res, "menu").unwrap();
+        assert_eq!(menu.name(), "menu");
+        assert!(Layout::create(&res, "menu.bclyt").is_err());
+        for name in ["open", "open.BFLAN"] {
+            let id = menu
+                .create_animation(&res, name, &Binding::default())
+                .unwrap();
+            assert_eq!(menu.animation(id).unwrap().name(), "open");
+        }
+        archive
+            .add("menu.bclyt", fixtures::layout().write().unwrap())
+            .unwrap();
+        archive
+            .add("open.bclan", fixtures::animation().write().unwrap())
+            .unwrap();
+        let res = resources(&archive);
+        let mut ctr = Layout::create(&res, "menu").unwrap();
+        assert_eq!(ctr.resource().flavor(), lytkit_format::Flavor::Ctr);
+        assert_eq!(
+            Layout::create(&res, "menu.BFLYT")
+                .unwrap()
+                .resource()
+                .flavor(),
+            lytkit_format::Flavor::Cafe
+        );
+        ctr.create_animation(&res, "open", &Binding::default())
+            .unwrap();
     }
 
     #[test]

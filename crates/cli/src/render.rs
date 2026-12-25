@@ -19,6 +19,10 @@ pub(crate) enum Screen {
     Top,
     /// 320x240.
     Bottom,
+    /// 1280x720.
+    Tv,
+    /// 854x480.
+    Drc,
 }
 
 /// What to draw and where to write it.
@@ -59,6 +63,8 @@ pub(crate) fn run(opts: &Options) -> Result<(), String> {
         None => match opts.screen {
             Screen::Top => lytkit_render::Screen::Top.size(),
             Screen::Bottom => lytkit_render::Screen::Bottom.size(),
+            Screen::Tv => (1280, 720),
+            Screen::Drc => (854, 480),
         },
     };
 
