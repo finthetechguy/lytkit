@@ -1,6 +1,6 @@
 # lytkit
 
-A toolkit for NintendoWare-format layout files. It can read, draw, convert and edit the `.bclyt` layouts found in 3DS software, along with their animations, textures, fonts and archives.
+A toolkit for NintendoWare-format layout files. It can read, draw, convert and edit the `.bclyt`/`.bflyt`. layouts found in 3DS and Wii U software, along with their animations, textures, fonts and archives.
 
 ## Features
 
@@ -15,10 +15,13 @@ A toolkit for NintendoWare-format layout files. It can read, draw, convert and e
 | Console | Files | Read and write | Render | Build, unpack and patch |
 |---|---|---|---|---|
 | 3DS | `.bclyt`, `.bclan`, `.bclim`, `.bcfnt`, `.arc` … | yes | yes | yes |
-| Wii U | `.bflyt`, `.bflan`, `.bflim`, `.bffnt`, `.szs` … | not yet | not yet | not yet |
+| Wii U | `.bflyt`, `.bflan`, `.bflim`, `.bffnt`, `.szs` … | yes | yes | yes |
 | Switch | `.bflyt`, `.bflan`, `.bntx`, `.bffnt` … | not yet | not yet | not yet |
 
-Archives can be plain darc, or darc compressed with LZ10 or LZ11. Wii U and Switch support is planned...
+Archives can be plain darc, or darc compressed with LZ10 or LZ11, etc. Switch support is planned...
+
+> [!WARNING]  
+> Wii U support is in beta and has not been fully tested, some archives/files may be inaccurate or fail.
 
 ## Install
 
