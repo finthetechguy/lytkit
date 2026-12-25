@@ -169,6 +169,9 @@ impl<'r> Renderer<'r> {
         };
         for pane in panes.iter().filter_map(|&p| layout.panes().get(p)) {
             draw.pane(pane);
+            if let Some(child) = layout.part(pane.index()) {
+                draw.renderer.render(child, draw.target);
+            }
         }
     }
 

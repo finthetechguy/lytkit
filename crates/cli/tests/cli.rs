@@ -235,6 +235,8 @@ fn render_sizes() {
     };
     assert_eq!(render(&[]), (400, 240));
     assert_eq!(render(&["--screen", "bottom"]), (320, 240));
+    assert_eq!(render(&["--screen", "tv", "--resource", &arc]), (1280, 720));
+    assert_eq!(render(&["--screen", "drc"]), (854, 480));
     assert_eq!(render(&["--size", "64x32"]), (64, 32));
     assert_eq!(render(&["--console-rounding"]), (400, 240));
 

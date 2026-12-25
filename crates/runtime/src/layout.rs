@@ -1,5 +1,6 @@
 //! A layout instance: pane state over a shared parsed layout.
 
+use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -326,6 +327,7 @@ pub struct Layout {
     materials: Vec<Material>,
     textures: Vec<String>,
     displacement_maps: Vec<bool>,
+    parts: BTreeMap<usize, (Vec2, Layout)>,
     animations: Vec<Animation>,
     next_animation: u32,
     offset: Vec2,
@@ -335,7 +337,81 @@ impl Layout {
     /// Loads a BCLYT or BFLYT layout; the extension is optional.
     pub fn create(resources: &Resources, name: &str) -> Result<Layout, Error> {
         let (base, resource) = load_named(name, ".bclyt", ".bflyt", |path| resources.layout(path))?;
-        Ok(Layout::new(resource, base))
+        let mut layout = Layout::new(resource, base);
+        layout.resolve_parts(resources)?;
+        Ok(layout)
+    }
+
+    /// Loads available Cafe parts, leaving anchors empty when their files are absent.
+    pub fn resolve_parts(&mut self, resources: &Resources) -> Result<(), Error> {
+        let mut remaining = 4096;
+        self.load_parts(resources, &mut Vec::new(), &mut remaining, None)
+    }
+
+    /// The layout attached to a Cafe part pane, by pane index.
+    pub fn part(&self, index: usize) -> Option<&Layout> {
+        self.parts.get(&index).map(|(_, layout)| layout)
+    }
+
+    fn load_parts(
+        &mut self,
+        resources: &Resources,
+        path: &mut Vec<String>,
+        remaining: &mut usize,
+        inherited: Option<(&lytkit_format::layout::Part<'_>, &lytkit_format::Layout)>,
+    ) -> Result<(), Error> {
+        if self.resource.flavor() != lytkit_format::Flavor::Cafe {
+            return Ok(());
+        }
+        if path.iter().any(|n| n.eq_ignore_ascii_case(&self.name)) {
+            return Err(Error::AttachLoop);
+        }
+        if path.len() >= 32 || *remaining == 0 {
+            return Err(Error::PartLimit);
+        }
+        *remaining -= 1;
+        path.push(self.name.clone());
+        let mut parts = BTreeMap::new();
+        let parse = |error| Error::Parse {
+            name: self.name.clone(),
+            error,
+        };
+        for (index, node) in self.resource.panes().enumerate() {
+            let Some(part) = node.pane.cafe_part().map_err(parse)? else {
+                continue;
+            };
+            let base = strip_ext(&part.layout, ".bflyt");
+            if base.is_empty() {
+                continue;
+            }
+            let mut file = match resources.layout(&alloc::format!("{base}.bflyt")) {
+                Ok(file) => file,
+                Err(Error::NotFound(_)) => continue,
+                Err(error) => return Err(error),
+            };
+            // A nested replacement uses the resource tables of the file that supplied it.
+            let owner = inherited
+                .filter(|(outer, _)| {
+                    outer.overrides.iter().any(|o| {
+                        o.name == node.pane.name
+                            && o.pane.as_ref().is_some_and(|s| &s.magic == b"prt1")
+                    })
+                })
+                .map_or(self.resource.as_ref(), |(_, owner)| owner);
+            for property in &part.overrides {
+                if !property.name.to_str().is_empty() {
+                    property
+                        .apply(Arc::make_mut(&mut file), owner)
+                        .map_err(parse)?;
+                }
+            }
+            let mut child = Layout::new(file, base);
+            child.load_parts(resources, path, remaining, Some((&part, owner)))?;
+            parts.insert(index, (part.scale, child));
+        }
+        path.pop();
+        self.parts = parts;
+        Ok(())
     }
 
     /// An instance of a parsed layout.
@@ -390,6 +466,7 @@ impl Layout {
             materials,
             textures,
             displacement_maps,
+            parts: BTreeMap::new(),
             animations: Vec::new(),
             next_animation: 0,
             offset: Vec2::default(),
@@ -663,6 +740,13 @@ impl Layout {
         }
         let start = parent.mul(&Mtx34::translate(base));
         self.calculate_pane(0, &start, alpha, influences);
+        for (&index, (scale, child)) in &mut self.parts {
+            let pane = &self.panes[index];
+            let matrix =
+                pane.global_matrix
+                    .mul(&Mtx34::srt(Vec3::default(), Vec3::default(), *scale));
+            child.calculate_from(&matrix, pane.global_alpha, pane.influences_alpha);
+        }
     }
 
     fn calculate_pane(&mut self, index: usize, parent: &Mtx34, alpha: f32, influences: bool) {

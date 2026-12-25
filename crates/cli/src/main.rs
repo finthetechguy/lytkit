@@ -141,6 +141,9 @@ enum Cmd {
     Render {
         /// The `.arc`, `.szs` or `*_LZ.bin` archive, or a folder with `blyt/`, `timg/`, `anim/` and `font/`.
         source: PathBuf,
+        /// Additional archive or folder for parts and other resources, searched after the source.
+        #[arg(long = "resource")]
+        extra_sources: Vec<PathBuf>,
         /// Name of the layout, with or without `.bclyt` or `.bflyt`.
         layout: String,
         /// The PNG to write. With `--frames`, each frame goes to `<name>_<frame>.png` next to it.
@@ -266,6 +269,7 @@ fn main() -> ExitCode {
         Cmd::Decompress { input, out } => archive::decompress(&input, &out),
         Cmd::Render {
             source,
+            extra_sources,
             layout,
             out,
             anims,
@@ -279,6 +283,7 @@ fn main() -> ExitCode {
             console_rounding,
         } => render::run(&render::Options {
             source,
+            extra_sources,
             layout,
             out,
             anims,

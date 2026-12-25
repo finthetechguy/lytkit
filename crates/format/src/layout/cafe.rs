@@ -139,3 +139,107 @@ impl Layout {
         }))
     }
 }
+
+impl Override<'_> {
+    /// Applies a part property to a private copy of the referenced layout.
+    pub fn apply(&self, child: &mut Layout, owner: &Layout) -> Result<()> {
+        let name = self.name.to_str();
+        let Some(target) = child.pane(&name) else {
+            return Ok(());
+        };
+        let mut pane = target.pane.clone();
+        if let Some(section) = &self.pane {
+            let mut r = section.reader();
+            r.cafe = Some(owner.header.version);
+            let replacement = Pane::read(section.magic, &mut r)?;
+            // Embedded panes supply type-specific data, while the common mask selects transforms.
+            match (&mut pane.kind, replacement.kind) {
+                (PaneKind::Picture(old), PaneKind::Picture(mut new)) => {
+                    new.material = child.part_material(owner, new.material, old.material)?;
+                    *old = new;
+                }
+                (PaneKind::Text(old), PaneKind::Text(mut new)) => {
+                    new.material = child.part_material(owner, new.material, old.material)?;
+                    new.font = match owner.fonts().get(usize::from(new.font)) {
+                        Some(font) => match child.fonts().iter().position(|f| f == font) {
+                            Some(i) => i as u16,
+                            None => child.add_font(font)?,
+                        },
+                        None => old.font,
+                    };
+                    *old = new;
+                }
+                (PaneKind::Window(old), PaneKind::Window(mut new)) => {
+                    new.content.material =
+                        child.part_material(owner, new.content.material, old.content.material)?;
+                    for (i, frame) in new.frames.iter_mut().enumerate() {
+                        let fallback = old.frames.get(i).map_or(frame.material, |f| f.material);
+                        frame.material = child.part_material(owner, frame.material, fallback)?;
+                    }
+                    *old = new;
+                }
+                (PaneKind::Part { body }, PaneKind::Part { body: new }) => *body = new,
+                _ => {}
+            }
+        }
+        let mask = self.flags[1];
+        if mask & 1 != 0 {
+            pane.flags = (pane.flags & !1) | ((mask >> 1) & 1);
+        }
+        if let Some(bytes) = self.common {
+            let mut r = Reader::new(bytes, Endian::Big);
+            if mask & 4 != 0 {
+                pane.cafe_data = r.array()?;
+            }
+            if mask & 8 != 0 {
+                pane.translate = crate::Vec3::read(&mut r.at(8)?)?;
+            }
+            if mask & 16 != 0 {
+                pane.size = Vec2::read(&mut r.at(40)?)?;
+            }
+            if mask & 32 != 0 {
+                pane.scale = Vec2::read(&mut r.at(32)?)?;
+            }
+            if mask & 64 != 0 {
+                pane.rotate = crate::Vec3::read(&mut r.at(20)?)?;
+            }
+            if mask & 128 != 0 {
+                pane.alpha = r.at(48)?.u8()?;
+            }
+        }
+        if let Some(target) = child.pane_mut(&name) {
+            target.pane = pane;
+            if let Some(data) = &self.data
+                && data.magic == super::UserData::MAGIC
+            {
+                target.user_data = Some(super::UserData::read(&mut data.reader())?);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Layout {
+    fn part_material(&mut self, owner: &Layout, index: u16, fallback: u16) -> Result<u16> {
+        let Some(mut material) = owner.materials().get(usize::from(index)).cloned() else {
+            return Ok(fallback);
+        };
+        for map in &mut material.tex_maps {
+            let Some(name) = owner.textures().get(usize::from(map.texture)) else {
+                return Ok(fallback);
+            };
+            map.texture = match self.textures().iter().position(|t| t == name) {
+                Some(i) => i as u16,
+                None => self.add_texture(name)?,
+            };
+        }
+        let materials = &mut self.ensure_materials_block().materials;
+        if let Some(i) = materials.iter().position(|m| *m == material) {
+            return Ok(i as u16);
+        }
+        let index = u16::try_from(materials.len())
+            .map_err(|_| crate::Error::invalid("too many materials", 0))?;
+        materials.push(material);
+        Ok(index)
+    }
+}

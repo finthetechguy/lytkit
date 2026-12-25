@@ -321,7 +321,7 @@ impl Layout {
             .unwrap()
     }
 
-    fn ensure_materials_block(&mut self) -> &mut Materials {
+    pub(super) fn ensure_materials_block(&mut self) -> &mut Materials {
         if !self.blocks.iter().any(|b| matches!(b, Block::Materials(_))) {
             let at = self
                 .blocks
