@@ -166,6 +166,49 @@ impl TextureImage {
         }
         sum.map(|v| ((v + 0x8000) >> 16) as u8)
     }
+
+    fn sample_f32(&self, uv: [f32; 2], wrap: [Wrap; 2], filter: Filter) -> [f32; 4] {
+        if !uv[0].is_finite() || !uv[1].is_finite() {
+            return [0.0; 4];
+        }
+        let (pw, ph) = (self.padded_width as f32, self.padded_height as f32);
+        let s = uv[0] * (self.width as f32 / pw);
+        let t = 1.0 - uv[1] * (self.height as f32 / ph);
+        let (x, y) = (s * pw, t * ph);
+        if !is_linear(filter) {
+            let col = wrap_index(libm::floorf(x) as i64, self.padded_width, wrap[0]);
+            let row = wrap_index(libm::floorf(y) as i64, self.padded_height, wrap[1]);
+            return self
+                .texel(col, self.padded_height - 1 - row)
+                .map(|v| f32::from(v) / 255.0);
+        }
+        let fx = x - 0.5;
+        let fy = y - 0.5;
+        let x0 = libm::floorf(fx);
+        let y0 = libm::floorf(fy);
+        let (ax, ay) = (fx - x0, fy - y0);
+        let cols = [
+            wrap_index(x0 as i64, self.padded_width, wrap[0]),
+            wrap_index(x0 as i64 + 1, self.padded_width, wrap[0]),
+        ];
+        let rows = [
+            wrap_index(y0 as i64, self.padded_height, wrap[1]),
+            wrap_index(y0 as i64 + 1, self.padded_height, wrap[1]),
+        ];
+        let wx = [1.0 - ax, ax];
+        let wy = [1.0 - ay, ay];
+        let mut sum = [0.0f32; 4];
+        for (j, &row) in rows.iter().enumerate() {
+            for (i, &col) in cols.iter().enumerate() {
+                let weight = wx[i] * wy[j];
+                let texel = self.texel(col, self.padded_height - 1 - row);
+                for c in 0..4 {
+                    sum[c] += (f32::from(texel[c]) / 255.0) * weight;
+                }
+            }
+        }
+        sum
+    }
 }
 
 fn is_linear(filter: Filter) -> bool {
@@ -230,15 +273,27 @@ impl Sampler {
         self.sample_rounded(frag, ColorRounding::Nearest)
     }
 
-    pub(crate) fn sample_rounded(&self, frag: &Fragment, rounding: ColorRounding) -> [u8; 4] {
-        self.sample_shifted(frag, rounding, [0.0; 2])
+    pub(crate) fn sample_shifted_f32(&self, frag: &Fragment, shift: [f32; 2]) -> [f32; 4] {
+        let Some(image) = &self.image else {
+            return [0.0; 4];
+        };
+        let set = self.uv_set.min(2);
+        let mut uv = frag.uv[set];
+        let mut g = frag.gradients[set];
+        if let Some(m) = &self.matrix {
+            let p = m.apply(lytkit_format::Vec2::new(uv[0], uv[1]));
+            uv = [p.x, p.y];
+            g = transform_gradient(m, g);
+        }
+        let filter = if texels_per_pixel(g, image) <= 1.0001 {
+            self.mag_filter
+        } else {
+            self.min_filter
+        };
+        image.sample_f32([uv[0] + shift[0], uv[1] + shift[1]], self.wrap, filter)
     }
-    pub(crate) fn sample_shifted(
-        &self,
-        frag: &Fragment,
-        rounding: ColorRounding,
-        shift: [f32; 2],
-    ) -> [u8; 4] {
+
+    pub(crate) fn sample_rounded(&self, frag: &Fragment, rounding: ColorRounding) -> [u8; 4] {
         let Some(image) = &self.image else {
             return [0; 4];
         };
@@ -259,12 +314,7 @@ impl Sampler {
             ColorRounding::Nearest => 0,
             ColorRounding::Truncate => 2,
         };
-        image.sample_below(
-            [uv[0] + shift[0], uv[1] + shift[1]],
-            self.wrap,
-            filter,
-            below,
-        )
+        image.sample_below(uv, self.wrap, filter, below)
     }
 }
 

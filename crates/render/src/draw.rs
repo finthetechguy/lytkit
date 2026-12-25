@@ -55,7 +55,7 @@ impl Shader for MaterialShader {
 
     fn shade(&self, frag: &Fragment, dst: [u8; 4]) -> Option<[u8; 4]> {
         let out = if let Some(c) = &self.cafe {
-            c.shade(frag, &self.samplers, self.rounding)
+            c.shade(frag, &self.samplers)
         } else {
             let mut tex = [[0u8; 4]; 3];
             for (slot, sampler) in tex.iter_mut().zip(&self.samplers) {
@@ -246,11 +246,24 @@ impl Draw<'_, '_> {
                     self.target.width() as f32 * 0.5,
                     self.target.height() as f32 * 0.5,
                 );
+                let layout_size = self.layout.size();
+                let scale = Vec2::new(
+                    if layout_size.x > 0.0 {
+                        self.target.width() as f32 / layout_size.x
+                    } else {
+                        1.0
+                    },
+                    if layout_size.y > 0.0 {
+                        self.target.height() as f32 / layout_size.y
+                    } else {
+                        1.0
+                    },
+                );
                 let pane = Vec2::new(
                     (quad[0].pos[0] + quad[2].pos[0]) * 0.5,
                     (quad[0].pos[1] + quad[2].pos[1]) * 0.5,
                 );
-                c.set_centers(screen, pane);
+                c.set_centers(screen, pane, scale);
             }
             draw_quad(self.target, shader, quad);
         }
