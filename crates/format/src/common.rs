@@ -123,6 +123,7 @@ pub const KNOWN_VERSIONS: &[(FileKind, Flavor, u32)] = &[
     (FileKind::Texture, Flavor::Cafe, 0x0400_0000),
     (FileKind::Texture, Flavor::Cafe, 0x0500_0000),
     (FileKind::Texture, Flavor::Cafe, 0x0502_0000),
+    (FileKind::Font, Flavor::Cafe, 0x0300_0000),
     (FileKind::Font, Flavor::Ctr, 0x0300_0000),
 ];
 

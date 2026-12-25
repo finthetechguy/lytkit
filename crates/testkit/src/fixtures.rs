@@ -465,6 +465,7 @@ pub fn font() -> Font {
                 extra: Vec::new(),
             }),
             FontBlock::Glyphs(GlyphSheets {
+                cafe_alignment: None,
                 cell_width: 8,
                 cell_height: 8,
                 baseline: 7,
