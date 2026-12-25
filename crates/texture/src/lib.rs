@@ -9,6 +9,7 @@ extern crate alloc;
 pub mod decode;
 pub mod encode;
 pub mod etc1;
+pub mod gx2;
 pub mod tile;
 
 use core::fmt;
