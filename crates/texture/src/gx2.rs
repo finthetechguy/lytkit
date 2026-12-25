@@ -69,6 +69,17 @@ pub fn decode_sheet(
 
 /// Decodes a Wii U surface to RGBA8, keeping sRGB values in their stored colour space.
 pub fn decode(data: &[u8], width: u16, height: u16, s: Gx2Surface) -> Result<Image, Error> {
+    decode_with_bc5(data, width, height, s, |_, _, _| {})
+}
+
+/// Decodes a surface and visits BC5 blocks with their top-left pixel coordinates.
+pub fn decode_with_bc5(
+    data: &[u8],
+    width: u16,
+    height: u16,
+    s: Gx2Surface,
+    mut visit: impl FnMut(usize, usize, &[u8; 16]),
+) -> Result<Image, Error> {
     let (width, height) = (usize::from(width), usize::from(height));
     let format = s.format;
     let unsupported = Error::Format(TextureFormat::Other(format.into()));
@@ -117,7 +128,10 @@ pub fn decode(data: &[u8], width: u16, height: u16, s: Gx2Surface) -> Result<Ima
                 13 | 22 => bcdec_rs::bc2(b, &mut pixels, 16),
                 14 | 23 => bcdec_rs::bc3(b, &mut pixels, 16),
                 15 | 16 => bcdec_rs::bc4(b, &mut pixels, 4, false),
-                _ => bcdec_rs::bc5(b, &mut pixels, 8, false),
+                _ => {
+                    visit(x * 4, y * 4, b.try_into().unwrap());
+                    bcdec_rs::bc5(b, &mut pixels, 8, false);
+                }
             }
             for j in 0..4.min(height - y * 4) {
                 for i in 0..4.min(width - x * 4) {

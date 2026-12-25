@@ -90,6 +90,7 @@ pub struct Renderer<'r> {
     pub color_rounding: ColorRounding,
     /// The eye to draw for; one image without shifts by default.
     pub view: StereoView,
+    nvidia_bc5: bool,
     resources: &'r Resources,
     pub(crate) cache: Cache,
 }
@@ -98,12 +99,20 @@ impl<'r> Renderer<'r> {
     /// A renderer that finds textures and fonts through `resources`.
     pub fn new(resources: &'r Resources) -> Renderer<'r> {
         Renderer {
+            nvidia_bc5: false,
             bounding_outline: None,
             color_rounding: ColorRounding::Nearest,
             view: StereoView::default(),
             resources,
             cache: Cache::default(),
         }
+    }
+
+    /// Selects NVIDIA BC5 interpolation for Wii U textures and resets cached textures.
+    pub fn with_nvidia_bc5(mut self) -> Self {
+        self.nvidia_bc5 = true;
+        self.cache.textures.clear();
+        self
     }
 
     /// The resources it draws from.
@@ -121,7 +130,7 @@ impl<'r> Renderer<'r> {
             .resources
             .texture(name)
             .ok()
-            .and_then(|t| TextureImage::new(&t).ok())
+            .and_then(|t| TextureImage::for_renderer(&t, self.nvidia_bc5).ok())
             .map(Arc::new);
         self.cache.textures.insert(key, image.clone());
         image
