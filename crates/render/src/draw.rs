@@ -522,7 +522,16 @@ impl Shader for Solid {
 
 fn decode_sheet(glyphs: &GlyphSheets, index: usize) -> Option<TextureImage> {
     let size = glyphs.sheet_size as usize;
-    let data = glyphs.data.get(index * size..(index + 1) * size)?;
+    let start = index.checked_mul(size)?;
+    let data = glyphs.data.get(start..start.checked_add(size)?)?;
+    if glyphs.cafe_alignment.is_some() {
+        let image = lytkit_texture::gx2::decode_sheet(data, glyphs, index).ok()?;
+        return TextureImage::from_gx2(
+            image,
+            lytkit_format::TextureFormat::Other(glyphs.sheet_format.into()),
+        )
+        .ok();
+    }
     TextureImage::from_data(
         data,
         usize::from(glyphs.sheet_width),
@@ -631,6 +640,43 @@ mod tests {
         let empty = Resources::new(lytkit_runtime::MultiAccessor::new());
         lyt.panes_mut()[text].text_mut().unwrap().set_text("0123");
         assert!(draw(&lyt, &empty).pixels().iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn cafe_bc4_glyph_on_second_sheet() {
+        let mut data = alloc::vec![0; 8192];
+        // The top left block on sheet one sits in lane three, with rows stored bottom up.
+        let start = 4096 + 2960;
+        data[start] = 255;
+        let mut indices = 0u64;
+        for (i, pixel) in b"#...##..#...####".iter().enumerate() {
+            if *pixel == b'.' {
+                indices |= 1 << (3 * i);
+            }
+        }
+        data[start + 2..start + 8].copy_from_slice(&indices.to_le_bytes()[..6]);
+        let sheets = GlyphSheets {
+            cafe_alignment: Some(8192),
+            cell_width: 4,
+            cell_height: 4,
+            baseline: 3,
+            max_char_width: 4,
+            sheet_size: 4096,
+            sheet_count: 2,
+            sheet_format: 12,
+            columns: 25,
+            rows: 12,
+            sheet_width: 128,
+            sheet_height: 64,
+            data,
+        };
+        let image = decode_sheet(&sheets, 1).unwrap();
+        for (i, pixel) in b"#####...##..#...".iter().enumerate() {
+            let alpha = if *pixel == b'#' { 255 } else { 0 };
+            assert_eq!(image.texel(i % 4, i / 4), [255, 255, 255, alpha]);
+        }
+        assert_eq!(decode_sheet(&sheets, 0).unwrap().texel(0, 0)[3], 0);
+        assert!(decode_sheet(&sheets, 2).is_none());
     }
 
     #[test]

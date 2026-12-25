@@ -28,6 +28,55 @@ fn address(x: usize, y: usize, n: usize, pitch: usize, s: Gx2Surface) -> usize {
     (offset & 255) | (lane << 8) | ((offset >> 8) << 11)
 }
 
+/// Decodes one Cafe font sheet with the surface layout implied by TGLP.
+pub fn decode_sheet(
+    data: &[u8],
+    sheets: &lytkit_format::font::GlyphSheets,
+    index: usize,
+) -> Result<Image, Error> {
+    let format = match sheets.sheet_format {
+        0 | 14 => 9,
+        12 => 16,
+        13 => 17,
+        other => return Err(Error::Format(TextureFormat::Other(other.into()))),
+    };
+    let alignment = sheets
+        .cafe_alignment
+        .ok_or(Error::Format(TextureFormat::Other(
+            sheets.sheet_format.into(),
+        )))?;
+    let height = sheets.sheet_height;
+    // Some narrow BC4 sheets store only the lower rows at the 128-pixel pitch.
+    let mut padded;
+    let data = if format == 16 && sheets.sheet_width == 64 && data.len() == usize::from(height) * 32
+    {
+        padded = data.to_vec();
+        padded.resize(usize::from(height) * 64, 0);
+        &padded
+    } else {
+        data
+    };
+    let mut image = decode(
+        data,
+        sheets.sheet_width,
+        height,
+        Gx2Surface {
+            alignment,
+            format,
+            tile_mode: 4,
+            // Successive sheets rotate through the four banks.
+            swizzle: ((index & 3) * 2) as u8,
+        },
+    )?;
+    // Cafe glyph sheets store the bottom row first.
+    let stride = image.width * 4;
+    for y in 0..image.height / 2 {
+        let (top, bottom) = image.pixels.split_at_mut((image.height - 1 - y) * stride);
+        top[y * stride..][..stride].swap_with_slice(&mut bottom[..stride]);
+    }
+    Ok(image)
+}
+
 /// Decodes a Wii U surface to RGBA8, keeping sRGB values in their stored colour space.
 pub fn decode(data: &[u8], width: u16, height: u16, s: Gx2Surface) -> Result<Image, Error> {
     let (width, height) = (usize::from(width), usize::from(height));

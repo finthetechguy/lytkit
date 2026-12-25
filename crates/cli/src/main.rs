@@ -184,9 +184,9 @@ enum Cmd {
         #[command(subcommand)]
         command: textures::TexturesCmd,
     },
-    /// Export a BCFNT font's glyph sheets as PNGs and a character list with widths.
+    /// Export a BCFNT or BFFNT font's glyph sheets as PNGs and a character list with widths.
     Font {
-        /// The `.bcfnt` font file.
+        /// The `.bcfnt` or `.bffnt` font file.
         file: PathBuf,
         /// Output directory; created if needed.
         #[arg(short, long)]
