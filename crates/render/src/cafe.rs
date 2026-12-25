@@ -11,6 +11,7 @@ pub(crate) struct Combiner {
     black: [u8; 4],
     white: [u8; 4],
     modes: [[u8; 4]; 2],
+    displacement_maps: [bool; 3],
     projections: [Option<Projection>; 3],
     indirect: [[f32; 2]; 2],
 }
@@ -67,6 +68,9 @@ impl Combiner {
         let indirect = [[cos * sx, -sin * sy], [sin * sx, cos * sy]];
         Self {
             indirect,
+            displacement_maps: state
+                .textures
+                .map(|t| t.is_some_and(|index| layout.is_displacement_map(index))),
             projections,
             black: state.black.to_array(),
             white: state.white.to_array(),
@@ -115,15 +119,12 @@ impl Projection {
     }
 }
 
-fn displacement(sample: [u8; 4], format: TextureFormat) -> [f32; 4] {
-    let [r, g, _, a] = sample.map(|v| f32::from(v) / 255.0);
-    let f = (format.to_u32() >> 8) as u8;
-    let (g, a) = match f {
-        2 | 3 | 17 => (a, 1.0),
-        5 | 6 | 12 | 25 => (g, f32::from(sample[2]) / 255.0),
-        _ => (g, a),
-    };
-    [2.0 * r - 1.0, 2.0 * g - 1.0, 0.0, a]
+fn components([r, g, b, a]: [u8; 4], format: TextureFormat) -> [u8; 4] {
+    match (format.to_u32() >> 8) as u8 {
+        2 | 3 | 17 => [r, a, 0, 255],
+        5 | 6 | 12 | 25 => [r, g, 0, b],
+        _ => [r, g, b, a],
+    }
 }
 
 impl Combiner {
@@ -151,7 +152,13 @@ impl Combiner {
                     Vec2::new(img.width() as f32, img.height() as f32),
                 );
             }
-            sampler.sample_shifted(&f, rounding, shift)
+            let rgba = sampler.sample_shifted(&f, rounding, shift);
+            if self.displacement_maps[i]
+                && let Some(image) = &sampler.image
+            {
+                return components(rgba, image.format());
+            }
+            rgba
         };
         let mut tex = [[0; 4]; 3];
         for (i, t) in tex[..count].iter_mut().enumerate() {
@@ -163,13 +170,8 @@ impl Combiner {
             return self.run(frag.color, &tex[..count]);
         };
         let vector = |i: usize| {
-            displacement(
-                tex[i],
-                samplers[i]
-                    .image
-                    .as_ref()
-                    .map_or(TextureFormat::Rgba8, |t| t.format()),
-            )
+            let [r, g, _, a] = tex[i].map(|v| f32::from(v) / 255.0);
+            [2.0 * r - 1.0, 2.0 * g - 1.0, 0.0, a]
         };
         let mode = self.modes[stage][0];
         let mut d = vector(stage + 1);
@@ -237,6 +239,7 @@ mod tests {
         let mut c = Combiner {
             indirect: [[0.5, 0.], [0., 0.]],
             projections: [None; 3],
+            displacement_maps: [false; 3],
             black: [0; 4],
             white: [255; 4],
             modes: [[9, 1, 0, 0], [1, 1, 0, 0]],
@@ -275,8 +278,8 @@ mod tests {
         assert_eq!(g.du_dx, 1. / 128.);
         assert_eq!(g.dv_dy, 1. / 64.);
         assert_eq!(
-            displacement([0, 0, 0, 255], TextureFormat::Other(17 << 8)),
-            [-1., 1., 0., 1.]
+            components([0, 0, 0, 255], TextureFormat::Other(17 << 8)),
+            [0, 255, 0, 255]
         );
     }
     #[test]
@@ -309,6 +312,7 @@ mod tests {
         let c = Combiner {
             indirect: [[0.; 2]; 2],
             projections: [None; 3],
+            displacement_maps: [false; 3],
             black: [10, 50, 200, 0],
             white: [250, 10, 0, 255],
             modes: [[0; 4]; 2],

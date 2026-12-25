@@ -325,6 +325,7 @@ pub struct Layout {
     panes: Vec<Pane>,
     materials: Vec<Material>,
     textures: Vec<String>,
+    displacement_maps: Vec<bool>,
     animations: Vec<Animation>,
     next_animation: u32,
     offset: Vec2,
@@ -347,6 +348,27 @@ impl Layout {
             .enumerate()
             .map(|(i, m)| Material::new(m, i, textures.len()))
             .collect();
+        let mut displacement_maps = Vec::new();
+        if resource.flavor() == lytkit_format::Flavor::Cafe {
+            displacement_maps.resize(textures.len(), false);
+            for m in resource.materials() {
+                let Some(c) = &m.cafe else {
+                    continue;
+                };
+                for (i, stage) in c.stages.iter().enumerate() {
+                    let count = match stage[0] {
+                        9 | 11 => 1,
+                        10 => 2,
+                        _ => continue,
+                    };
+                    for map in m.tex_maps.iter().skip(i + 1).take(count) {
+                        if let Some(flag) = displacement_maps.get_mut(usize::from(map.texture)) {
+                            *flag = true;
+                        }
+                    }
+                }
+            }
+        }
         let mut panes = Vec::new();
         if let Some(root) = resource.root_pane() {
             add_panes(root, None, materials.len(), &mut panes);
@@ -368,10 +390,16 @@ impl Layout {
             panes,
             materials,
             textures,
+            displacement_maps,
             animations: Vec::new(),
             next_animation: 0,
             offset: Vec2::default(),
         }
+    }
+
+    /// Whether the Wii U layout binds this texture as a displacement map.
+    pub fn is_displacement_map(&self, index: usize) -> bool {
+        self.displacement_maps.get(index).copied().unwrap_or(false)
     }
 
     /// The name it was made with, without the extension.
