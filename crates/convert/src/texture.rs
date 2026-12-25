@@ -186,6 +186,9 @@ pub fn replace_texture(
     png_data: &[u8],
     format: Option<TextureFormat>,
 ) -> Result<Texture, Error> {
+    if original.header.magic == *b"FLIM" {
+        return Err(Error::Unsupported("BFLIM texture replacement".into()));
+    }
     let target_format = format.unwrap_or(original.format);
     let image = decode_png(png_data)?;
     let (width, height) = texture_dims(&image)?;
