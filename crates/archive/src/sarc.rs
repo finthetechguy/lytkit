@@ -173,7 +173,11 @@ impl Sarc {
     pub fn write_container(&self) -> Result<Vec<u8>> {
         match &self.packed {
             Some(data) if !self.original.is_empty() => Ok(data.clone()),
-            Some(_) => Compression::Yaz0.encode(self.write()?),
+            Some(original) => {
+                let mut packed = Compression::Yaz0.encode(self.write()?)?;
+                packed[8..16].copy_from_slice(&original[8..16]);
+                Ok(packed)
+            }
             None => self.write(),
         }
     }
@@ -334,6 +338,22 @@ mod tests {
             assert_eq!(edited.file("a").unwrap().data.len(), 88);
             assert_eq!(edited.file("timg/a.bflim").unwrap().data, [7]);
         }
+    }
+
+    #[test]
+    fn edit_keeps_yaz0_alignment() {
+        let mut archive = Sarc::new(Endian::Big);
+        archive.add("a", vec![1]).unwrap();
+        let mut packed = crate::yaz0::encode(&archive.write().unwrap()).unwrap();
+        packed[8..16].copy_from_slice(&[0, 0, 32, 0, 0, 0, 0, 7]);
+        let mut edited = Sarc::read_container(&packed).unwrap();
+        edited.replace(0, vec![2; 512]).unwrap();
+        let result = edited.write_container().unwrap();
+        assert_eq!(&result[8..16], &packed[8..16]);
+        assert_eq!(
+            Sarc::read_container(&result).unwrap().entries()[0].data,
+            [2; 512]
+        );
     }
 
     #[test]
