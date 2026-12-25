@@ -54,13 +54,13 @@ impl Shader for MaterialShader {
     }
 
     fn shade(&self, frag: &Fragment, dst: [u8; 4]) -> Option<[u8; 4]> {
-        let mut tex = [[0u8; 4]; 3];
-        for (slot, sampler) in tex.iter_mut().zip(&self.samplers) {
-            *slot = sampler.sample_rounded(frag, self.rounding);
-        }
         let out = if let Some(c) = &self.cafe {
-            c.run(frag.color, &tex[..self.samplers.len().min(3)])
+            c.shade(frag, &self.samplers, self.rounding)
         } else {
+            let mut tex = [[0u8; 4]; 3];
+            for (slot, sampler) in tex.iter_mut().zip(&self.samplers) {
+                *slot = sampler.sample_rounded(frag, self.rounding);
+            }
             self.tev.run(frag.color, &tex)
         };
         self.blend
@@ -197,7 +197,7 @@ impl<'r> Renderer<'r> {
         shader.cafe = file
             .cafe
             .as_ref()
-            .map(|c| crate::cafe::Combiner::new(c, state));
+            .map(|c| crate::cafe::Combiner::new(c, state, file, layout));
         Some(shader)
     }
 }
@@ -240,7 +240,18 @@ impl Draw<'_, '_> {
             let shader = self.renderer.material_shader(self.layout, material);
             self.shaders.insert(material, shader);
         }
-        if let Some(Some(shader)) = self.shaders.get(&material) {
+        if let Some(Some(shader)) = self.shaders.get_mut(&material) {
+            if let Some(c) = &mut shader.cafe {
+                let screen = Vec2::new(
+                    self.target.width() as f32 * 0.5,
+                    self.target.height() as f32 * 0.5,
+                );
+                let pane = Vec2::new(
+                    (quad[0].pos[0] + quad[2].pos[0]) * 0.5,
+                    (quad[0].pos[1] + quad[2].pos[1]) * 0.5,
+                );
+                c.set_centers(screen, pane);
+            }
             draw_quad(self.target, shader, quad);
         }
     }

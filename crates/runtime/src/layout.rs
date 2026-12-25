@@ -90,6 +90,7 @@ pub struct Pane {
     frame_materials: Vec<usize>,
     text: Option<TextState>,
     origin: u8,
+    parent_anchor: Option<u8>,
     /// Shown or hidden. A hidden pane hides its children too.
     pub visible: bool,
     /// Whether this pane's alpha multiplies into its children's.
@@ -151,6 +152,7 @@ impl Pane {
                 _ => None,
             },
             origin: p.origin,
+            parent_anchor: None,
             visible: p.visible(),
             influences_alpha: p.influences_alpha(),
             alpha: p.alpha,
@@ -348,6 +350,17 @@ impl Layout {
         let mut panes = Vec::new();
         if let Some(root) = resource.root_pane() {
             add_panes(root, None, materials.len(), &mut panes);
+            if resource.flavor() == lytkit_format::Flavor::Cafe {
+                for pane in &mut panes {
+                    let axis = |v: u8| match v & 3 {
+                        1 => 0,
+                        2 => 2,
+                        _ => 1,
+                    };
+                    pane.parent_anchor = Some(pane.origin >> 4);
+                    pane.origin = axis(pane.origin) + 3 * axis(pane.origin >> 2);
+                }
+            }
         }
         Layout {
             resource,
@@ -627,8 +640,21 @@ impl Layout {
     }
 
     fn calculate_pane(&mut self, index: usize, parent: &Mtx34, alpha: f32, influences: bool) {
+        let pane = &self.panes[index];
+        let mut position = pane.translate;
+        if let (Some(anchor), Some(i)) = (pane.parent_anchor, pane.parent) {
+            let parent = &self.panes[i];
+            let corner = parent.top_left();
+            let factor = |bits: u8| match bits & 3 {
+                1 => 0.0,
+                2 => 1.0,
+                _ => 0.5,
+            };
+            position.x += corner.x + factor(anchor) * parent.size.x;
+            position.y += corner.y - factor(anchor >> 2) * parent.size.y;
+        }
         let pane = &mut self.panes[index];
-        pane.global_matrix = parent.mul(&Mtx34::srt(pane.translate, pane.rotate, pane.scale));
+        pane.global_matrix = parent.mul(&Mtx34::srt(position, pane.rotate, pane.scale));
         pane.global_alpha = f32::from(pane.alpha) / 255.0 * if influences { alpha } else { 1.0 };
         let (matrix, alpha, influences) =
             (pane.global_matrix, pane.global_alpha, pane.influences_alpha);

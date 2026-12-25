@@ -1,7 +1,9 @@
 //! Wii U colour stages and endpoint interpolation.
 
-use crate::raster::to_u8;
+use crate::{ColorRounding, Fragment, Gradient, Sampler, raster::to_u8};
 use lytkit_format::layout::CafeMaterial;
+use lytkit_format::{TextureFormat, Vec2};
+use lytkit_runtime::Layout;
 use lytkit_runtime::Material;
 
 #[derive(Debug, Clone)]
@@ -9,6 +11,8 @@ pub(crate) struct Combiner {
     black: [u8; 4],
     white: [u8; 4],
     modes: [[u8; 4]; 2],
+    projections: [Option<Projection>; 3],
+    indirect: [[f32; 2]; 2],
 }
 
 fn combine(a: [f32; 4], b: [f32; 4], mode: [u8; 4]) -> [f32; 4] {
@@ -37,8 +41,33 @@ fn combine(a: [f32; 4], b: [f32; 4], mode: [u8; 4]) -> [f32; 4] {
 }
 
 impl Combiner {
-    pub(crate) fn new(file: &CafeMaterial, state: &Material) -> Self {
+    pub(crate) fn new(
+        file: &CafeMaterial,
+        state: &Material,
+        material: &lytkit_format::layout::Material,
+        layout: &Layout,
+    ) -> Self {
+        let mut records = file.projections.iter();
+        let projections = core::array::from_fn(|i| {
+            let source = material.tex_coord_gens.get(i)?.source;
+            if !matches!(source, 3 | 4) {
+                return None;
+            }
+            let &(params, flags) = records.next()?;
+            Some(Projection {
+                params,
+                relative: source == 4,
+                center: Vec2::new(layout.size().x * 0.5, layout.size().y * 0.5),
+                screen: layout.size(),
+                use_screen: flags & 0x0100_0000 != 0,
+            })
+        });
+        let [rotation, sx, sy] = file.indirect.unwrap_or([0.0, 1.0, 1.0]);
+        let (sin, cos) = lytkit_runtime::math::sin_cos(rotation);
+        let indirect = [[cos * sx, -sin * sy], [sin * sx, cos * sy]];
         Self {
+            indirect,
+            projections,
             black: state.black.to_array(),
             white: state.white.to_array(),
             modes: core::array::from_fn(|i| file.stages.get(i).copied().unwrap_or_default()),
@@ -57,9 +86,199 @@ impl Combiner {
         })
     }
 }
+#[derive(Debug, Clone, Copy)]
+struct Projection {
+    params: [f32; 4],
+    relative: bool,
+    center: Vec2,
+    screen: Vec2,
+    use_screen: bool,
+}
+
+impl Projection {
+    fn uv(self, x: f32, y: f32, map: Vec2) -> ([f32; 2], Gradient) {
+        let [px, py, sx, sy] = self.params;
+        let size = if self.use_screen { self.screen } else { map };
+        let du_dx = 1.0 / (sx * size.x);
+        let dv_dy = 1.0 / (sy * size.y);
+        (
+            [
+                0.5 + (x - self.center.x - px) * du_dx,
+                0.5 + (y - self.center.y + py) * dv_dy,
+            ],
+            Gradient {
+                du_dx,
+                dv_dy,
+                ..Gradient::default()
+            },
+        )
+    }
+}
+
+fn displacement(sample: [u8; 4], format: TextureFormat) -> [f32; 4] {
+    let [r, g, _, a] = sample.map(|v| f32::from(v) / 255.0);
+    let f = (format.to_u32() >> 8) as u8;
+    let (g, a) = match f {
+        2 | 3 | 17 => (a, 1.0),
+        5 | 6 | 12 | 25 => (g, f32::from(sample[2]) / 255.0),
+        _ => (g, a),
+    };
+    [2.0 * r - 1.0, 2.0 * g - 1.0, 0.0, a]
+}
+
+impl Combiner {
+    pub(crate) fn set_centers(&mut self, screen: Vec2, pane: Vec2) {
+        for p in self.projections.iter_mut().flatten() {
+            p.center = if p.relative { pane } else { screen };
+        }
+    }
+
+    pub(crate) fn shade(
+        &self,
+        frag: &Fragment,
+        samplers: &[Sampler],
+        rounding: ColorRounding,
+    ) -> [u8; 4] {
+        let count = samplers.len().min(3);
+        let sample = |i: usize, shift| {
+            let sampler = &samplers[i];
+            let mut f = *frag;
+            if let (Some(p), Some(img)) = (self.projections[i], &sampler.image) {
+                let set = sampler.uv_set.min(2);
+                (f.uv[set], f.gradients[set]) = p.uv(
+                    frag.x as f32 + 0.5,
+                    frag.y as f32 + 0.5,
+                    Vec2::new(img.width() as f32, img.height() as f32),
+                );
+            }
+            sampler.sample_shifted(&f, rounding, shift)
+        };
+        let mut tex = [[0; 4]; 3];
+        for (i, t) in tex[..count].iter_mut().enumerate() {
+            *t = sample(i, [0.; 2]);
+        }
+        let Some(stage) =
+            (0..count.saturating_sub(1)).find(|&i| matches!(self.modes[i][0], 9..=11))
+        else {
+            return self.run(frag.color, &tex[..count]);
+        };
+        let vector = |i: usize| {
+            displacement(
+                tex[i],
+                samplers[i]
+                    .image
+                    .as_ref()
+                    .map_or(TextureFormat::Rgba8, |t| t.format()),
+            )
+        };
+        let mode = self.modes[stage][0];
+        let mut d = vector(stage + 1);
+        let both = mode == 10 && stage == 0 && count == 3;
+        if both {
+            let other = vector(2);
+            let alpha = d[3] * other[3];
+            d = combine(d, other, self.modes[1]);
+            d[3] = alpha;
+        }
+        let shift = self.indirect.map(|row| row[0] * d[0] + row[1] * d[1]);
+        let start = if mode == 11 { 0 } else { stage };
+        for (i, t) in tex.iter_mut().enumerate().take(stage + 1).skip(start) {
+            *t = sample(i, shift);
+            t[3] = t[3].min(to_u8(d[3] * 255.0));
+        }
+        if both || count == 2 {
+            return self.run(frag.color, &tex[..1]);
+        }
+        if stage == 0 {
+            let mut rest = self.clone();
+            rest.modes[0] = self.modes[1];
+            rest.run(frag.color, &[tex[0], tex[2]])
+        } else {
+            self.run(frag.color, &tex[..2])
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn indirect_samples_change_the_source_column() {
+        use crate::TextureImage;
+        use alloc::sync::Arc;
+        use lytkit_format::layout::{Filter, Wrap};
+        use lytkit_texture::{Image, encode};
+        let sampler = |pixels: [[u8; 4]; 2]| {
+            let image = Image {
+                width: 2,
+                height: 1,
+                pixels: pixels.concat(),
+            };
+            let bytes = encode(&image, TextureFormat::Rgba8).unwrap();
+            let image = TextureImage::from_data(&bytes, 2, 1, TextureFormat::Rgba8).unwrap();
+            Sampler {
+                image: Some(Arc::new(image)),
+                wrap: [Wrap::Clamp; 2],
+                min_filter: Filter::Near,
+                mag_filter: Filter::Near,
+                uv_set: 0,
+                matrix: None,
+            }
+        };
+        let frag = Fragment {
+            x: 0,
+            y: 0,
+            color: [255; 4],
+            uv: [[0.25, 0.5]; 3],
+            gradients: [Gradient::default(); 3],
+        };
+        let base = sampler([[0, 20, 50, 255], [200, 100, 60, 255]]);
+        let offset = sampler([[255, 128, 0, 255]; 2]);
+        let mut c = Combiner {
+            indirect: [[0.5, 0.], [0., 0.]],
+            projections: [None; 3],
+            black: [0; 4],
+            white: [255; 4],
+            modes: [[9, 1, 0, 0], [1, 1, 0, 0]],
+        };
+        let round = ColorRounding::Nearest;
+        assert_eq!(
+            c.shade(&frag, &[base.clone(), offset.clone()], round),
+            [200, 100, 60, 255]
+        );
+        c.modes[0][0] = 10;
+        assert_eq!(
+            c.shade(
+                &frag,
+                &[base.clone(), offset.clone(), offset.clone()],
+                round
+            ),
+            [200, 100, 60, 255]
+        );
+        c.modes = [[1, 1, 0, 0], [11, 1, 0, 0]];
+        assert_eq!(
+            c.shade(&frag, &[base.clone(), base, offset], round),
+            [157, 39, 14, 255]
+        );
+    }
+    #[test]
+    fn projection_and_displacement() {
+        let p = Projection {
+            params: [10., -20., 2., 1.],
+            screen: Vec2::new(640., 480.),
+            center: Vec2::new(100., 50.),
+            relative: true,
+            use_screen: false,
+        };
+        let (uv, g) = p.uv(142., 54., Vec2::new(64., 64.));
+        assert_eq!(uv, [0.75, 0.25]);
+        assert_eq!(g.du_dx, 1. / 128.);
+        assert_eq!(g.dv_dy, 1. / 64.);
+        assert_eq!(
+            displacement([0, 0, 0, 255], TextureFormat::Other(17 << 8)),
+            [-1., 1., 0., 1.]
+        );
+    }
     #[test]
     fn rgb_and_alpha() {
         let a = [0.25, 0.75, 0.5, 0.75];
@@ -88,6 +307,8 @@ mod tests {
     #[test]
     fn vertex_and_endpoints() {
         let c = Combiner {
+            indirect: [[0.; 2]; 2],
+            projections: [None; 3],
             black: [10, 50, 200, 0],
             white: [250, 10, 0, 255],
             modes: [[0; 4]; 2],

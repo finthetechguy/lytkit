@@ -231,6 +231,14 @@ impl Sampler {
     }
 
     pub(crate) fn sample_rounded(&self, frag: &Fragment, rounding: ColorRounding) -> [u8; 4] {
+        self.sample_shifted(frag, rounding, [0.0; 2])
+    }
+    pub(crate) fn sample_shifted(
+        &self,
+        frag: &Fragment,
+        rounding: ColorRounding,
+        shift: [f32; 2],
+    ) -> [u8; 4] {
         let Some(image) = &self.image else {
             return [0; 4];
         };
@@ -251,7 +259,12 @@ impl Sampler {
             ColorRounding::Nearest => 0,
             ColorRounding::Truncate => 2,
         };
-        image.sample_below(uv, self.wrap, filter, below)
+        image.sample_below(
+            [uv[0] + shift[0], uv[1] + shift[1]],
+            self.wrap,
+            filter,
+            below,
+        )
     }
 }
 
