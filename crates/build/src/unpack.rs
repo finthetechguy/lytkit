@@ -25,9 +25,9 @@ pub fn unpack_file(archive: &Path, out: &Path) -> Result<Manifest, Error> {
     })
 }
 
-/// Unpacks a darc, plain or compressed, into the folder `out`, which must be new or empty.
+/// Unpacks a darc or SARC, plain or compressed, into the folder `out`, which must be new or empty.
 pub fn unpack(stored: &[u8], out: &Path) -> Result<Manifest, Error> {
-    let (darc, compression) = read_darc(stored)?;
+    let (darc, compression, kind) = read_archive(stored)?;
     if fs::read_dir(out).is_ok_and(|mut d| d.next().is_some()) {
         return Err(Error::Archive(format!(
             "output folder {} is not empty",
@@ -36,7 +36,15 @@ pub fn unpack(stored: &[u8], out: &Path) -> Result<Manifest, Error> {
     }
 
     let mut list = Vec::new();
-    collect(&darc.root, "", &mut list)?;
+    if kind == ArchiveKind::Sarc {
+        list.extend(
+            darc.files()
+                .into_iter()
+                .map(|(path, file)| (path, Some(file))),
+        );
+    } else {
+        collect(&darc.root, "", &mut list)?;
+    }
 
     let mut taken = Taken::default();
     taken.claim(MANIFEST_NAME);
@@ -73,7 +81,7 @@ pub fn unpack(stored: &[u8], out: &Path) -> Result<Manifest, Error> {
     let manifest = Manifest {
         version: MANIFEST_VERSION,
         archive: ArchiveInfo {
-            kind: ArchiveKind::Darc,
+            kind,
             compression: compression.into(),
             byte_order: match darc.endian {
                 Endian::Little => ByteOrder::Little,
@@ -90,9 +98,20 @@ pub fn unpack(stored: &[u8], out: &Path) -> Result<Manifest, Error> {
     Ok(manifest)
 }
 
-/// Reads a darc, plain or compressed, and says how the data was compressed.
-pub(crate) fn read_darc(stored: &[u8]) -> Result<(Darc, Compression), Error> {
-    Darc::read_container(stored).map_err(|e| Error::Archive(e.to_string()))
+pub(crate) fn read_archive(stored: &[u8]) -> Result<(Darc, Compression, ArchiveKind), Error> {
+    let compression = Compression::detect(stored);
+    let fail = |e: lytkit_format::Error| Error::Archive(e.to_string());
+    let raw = compression.decode(stored).map_err(fail)?;
+    let kind = if raw.starts_with(b"SARC") {
+        ArchiveKind::Sarc
+    } else {
+        ArchiveKind::Darc
+    };
+    Ok((
+        lytkit_archive::read_files(&raw).map_err(fail)?,
+        compression,
+        kind,
+    ))
 }
 
 // Lists directories and files in table order, with every directory name kept in the path.
@@ -128,7 +147,7 @@ fn collect<'a>(
 fn disk_path(path: &str) -> Result<String, Error> {
     let parts: Vec<&str> = path.split('/').filter(|p| *p != ".").collect();
     let joined = parts.join("/");
-    if joined.contains(':') || !is_inside(&joined) {
+    if joined.contains([':', '\\', '\0']) || !is_inside(&joined) {
         return Err(Error::Archive(format!(
             "entry path `{path}` cannot be kept in a project"
         )));

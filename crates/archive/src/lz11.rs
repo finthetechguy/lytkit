@@ -75,7 +75,7 @@ pub fn decode(src: &[u8]) -> Result<Vec<u8>> {
 pub fn decode_with_limit(src: &[u8], limit: usize) -> Result<Vec<u8>> {
     let (size, pos) = header(src)?;
     lz::check_size(size, limit, max_output(src.len()))?;
-    lz::inflate(src, pos, size, token)
+    lz::inflate(src, pos, size, 0, token)
 }
 
 // Reads a back reference as (length, distance).
@@ -124,7 +124,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         out.extend_from_slice(&[0, 0, 0]);
         out.extend_from_slice(&size.to_le_bytes());
     }
-    lz::deflate(src, &mut out, MAX_RUN, 1, push_match);
+    lz::deflate(src, &mut out, MAX_RUN, 1, 0, push_match);
     Ok(out)
 }
 

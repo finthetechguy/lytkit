@@ -110,7 +110,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     let mut stream = Vec::new();
     let (mut saved, mut packed) = (0, 0);
     // Stop at the largest saving so in-place decoding cannot overwrite unread tokens.
-    lz::deflate(&reversed, &mut stream, 18, 3, |out, len, dist, pos| {
+    lz::deflate(&reversed, &mut stream, 18, 3, 0, |out, len, dist, pos| {
         let token = ((len - 3) << 12) | (dist - 3);
         out.extend_from_slice(&(token as u16).to_be_bytes());
         let gain = (pos + len).saturating_sub(out.len());

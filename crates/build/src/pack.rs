@@ -9,8 +9,8 @@ use lytkit_archive::{Compression, Darc, Endian};
 use lytkit_convert::{format_from_name, png_to_bclim, replace_bclim, toml_to_bclan, toml_to_bclyt};
 use lytkit_format::Texture;
 
-use crate::manifest::{ByteOrder, CompressionKind};
-use crate::unpack::read_darc;
+use crate::manifest::{ArchiveKind, ByteOrder, CompressionKind};
+use crate::unpack::read_archive;
 use crate::{Entry, Error, Form, MANIFEST_NAME, Manifest, hash, read_file};
 
 /// How to build.
@@ -84,10 +84,10 @@ pub fn build(project: &Path, options: Options) -> Result<Built, Error> {
         Some(path) => Some(read_original(dir, path, manifest.archive.hash.as_deref())?),
         None => None,
     };
-    let original = stored.as_deref().map(read_darc).transpose()?;
+    let original = stored.as_deref().map(read_archive).transpose()?;
     // Original files by path, so that unchanged data keeps the same place in the archive.
     let mut old_files: HashMap<String, VecDeque<File>> = HashMap::new();
-    if let Some((darc, _)) = &original {
+    if let Some((darc, _, _)) = &original {
         collect(&darc.root, "", &mut old_files);
     }
 
@@ -110,6 +110,12 @@ pub fn build(project: &Path, options: Options) -> Result<Built, Error> {
         }
         let old = old_files.get_mut(&entry.path).and_then(VecDeque::pop_front);
         let data = file_data(dir, entry)?;
+        if manifest.archive.kind == ArchiveKind::Sarc {
+            darc.root
+                .children
+                .push(Node::File(File::new(entry.path.clone(), data)));
+            continue;
+        }
         let mut file = old.unwrap_or_else(|| File::new(*name, Vec::new()));
         file.data = data;
         file.align = entry.align.or(file.align);
@@ -117,7 +123,7 @@ pub fn build(project: &Path, options: Options) -> Result<Built, Error> {
     }
 
     let empty = Darc::new();
-    let changed = size_changes(original.as_ref().map_or(&empty, |(d, _)| d), &darc);
+    let changed = size_changes(original.as_ref().map_or(&empty, |(d, _, _)| d), &darc);
 
     if options.strict_size {
         let grew: Vec<_> = changed
@@ -133,10 +139,11 @@ pub fn build(project: &Path, options: Options) -> Result<Built, Error> {
     let compression = match manifest.archive.compression {
         CompressionKind::None => Compression::None,
         CompressionKind::Lz11 => Compression::Lz11,
+        CompressionKind::Yaz0 => Compression::Yaz0,
         CompressionKind::Blz => Compression::Blz,
         CompressionKind::Lz10 => Compression::Lz10,
     };
-    let (data, unchanged) = finish(&darc, stored.as_deref(), compression)?;
+    let (data, unchanged) = finish(&darc, stored.as_deref(), compression, manifest.archive.kind)?;
     Ok(Built {
         data,
         darc,
@@ -150,9 +157,22 @@ pub(crate) fn finish(
     darc: &Darc,
     original: Option<&[u8]>,
     compression: Compression,
+    kind: ArchiveKind,
 ) -> Result<(Vec<u8>, bool), Error> {
     let fail = |e: lytkit_format::Error| Error::Archive(e.to_string());
-    let raw = darc.write().map_err(fail)?;
+    let raw = if kind == ArchiveKind::Sarc {
+        let mut sarc = match original {
+            Some(bytes) => {
+                lytkit_archive::Sarc::read(&Compression::detect(bytes).decode(bytes).map_err(fail)?)
+                    .map_err(fail)?
+            }
+            None => lytkit_archive::Sarc::new(darc.endian),
+        };
+        sarc.update(darc).map_err(fail)?;
+        sarc.write().map_err(fail)?
+    } else {
+        darc.write().map_err(fail)?
+    };
     // Compressing again can give other bytes than the original file.
     let reused = original.filter(|s| {
         Compression::detect(s) == compression && compression.decode(s).is_ok_and(|d| *d == raw[..])

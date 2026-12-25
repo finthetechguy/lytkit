@@ -13,7 +13,13 @@ pub(crate) fn run(path: &Path, as_json: bool) -> Result<(), String> {
     let input = Input::load(path)?;
     let fail = |e: lytkit_format::Error| format!("{}: {e}", path.display());
     let mut v = if input.is_archive() {
-        archive(&input.archive(path)?)
+        let view = input.archive(path)?;
+        let mut value = archive(&view);
+        if input.data.starts_with(b"SARC") {
+            value["magic"] = json!("SARC");
+            value["version"] = json!(format!("{}.{}", view.version >> 8, view.version & 255));
+        }
+        value
     } else {
         let id = identify(&input.data)
             .ok_or_else(|| format!("{}: not a known file type", path.display()))?;

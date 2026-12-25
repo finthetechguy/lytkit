@@ -43,9 +43,17 @@ fn safe_path(name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-pub(crate) fn compress(input: &Path, out: &Path, lz10: bool, blz: bool) -> Result<(), String> {
+pub(crate) fn compress(
+    input: &Path,
+    out: &Path,
+    lz10: bool,
+    blz: bool,
+    yaz0: bool,
+) -> Result<(), String> {
     let data = fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
-    let compression = if blz {
+    let compression = if yaz0 {
+        Compression::Yaz0
+    } else if blz {
         Compression::Blz
     } else if lz10 {
         Compression::Lz10
@@ -65,7 +73,10 @@ pub(crate) fn decompress(input: &Path, out: &Path) -> Result<(), String> {
     let data = fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
     let compression = Compression::detect(&data);
     if compression == Compression::None {
-        return Err(format!("{}: not BLZ, LZ10 or LZ11 data", input.display()));
+        return Err(format!(
+            "{}: not BLZ, LZ10 or LZ11 data or a Yaz0 stream",
+            input.display()
+        ));
     }
     let raw = compression
         .decode(&data)

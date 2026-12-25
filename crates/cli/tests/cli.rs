@@ -351,3 +351,32 @@ fn closed_pipe() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success() && err.is_empty(), "{err}");
 }
+
+#[test]
+fn yaz0_sarc() {
+    let dir = fixture_dir("sarc");
+    let mut sarc = lytkit_archive::Sarc::new(lytkit_archive::Endian::Big);
+    sarc.add("blyt/test.bflyt", vec![7; 128]).unwrap();
+    let src = path(&dir, "plain.sarc");
+    let dst = path(&dir, "packed.szs");
+    fs::write(&src, sarc.write().unwrap()).unwrap();
+    assert!(run(&["compress", "--yaz0", &src, "-o", &dst]).0);
+    let info = json(&["info", "--json", &dst]);
+    assert_eq!(info["magic"], "SARC");
+    assert_eq!(info["compressed"], true);
+    assert!(run(&["list", &dst]).1.contains("blyt/test.bflyt"));
+    assert!(run(&["extract", &dst, "-o", &path(&dir, "out")]).0);
+    assert_eq!(
+        fs::read(dir.join("out/blyt/test.bflyt")).unwrap(),
+        vec![7; 128]
+    );
+    let project = path(&dir, "project");
+    let output = path(&dir, "built.szs");
+    assert!(run(&["unpack", &dst, "-o", &project]).0);
+    assert!(run(&["build", &project, "-o", &output]).0);
+    assert_eq!(fs::read(&output).unwrap(), fs::read(&dst).unwrap());
+    let replacement = format!("blyt/test.bflyt={src}");
+    assert!(run(&["patch", &dst, "--replace", &replacement, "-o", &output]).0);
+    let archive = lytkit_archive::Sarc::read_container(&fs::read(output).unwrap()).unwrap();
+    assert_eq!(archive.entries()[0].data, fs::read(src).unwrap());
+}

@@ -19,7 +19,7 @@ pub trait Accessor {
     fn find(&self, name: &str) -> Option<Arc<[u8]>>;
 }
 
-/// The files of a darc archive, found by path or by file name, ignoring ASCII case.
+/// The files of a darc or SARC archive, found by path or by file name, ignoring ASCII case.
 #[derive(Debug, Default, Clone)]
 pub struct DarcAccessor {
     by_path: BTreeMap<String, Arc<[u8]>>,
@@ -41,12 +41,15 @@ impl DarcAccessor {
         out
     }
 
-    /// Reads an archive, plain or inside LZ10 or LZ11 data.
+    /// Reads a plain or compressed darc or SARC archive.
     pub fn read(data: &[u8]) -> Result<Self, Error> {
-        let (darc, _) = Darc::read_container(data).map_err(|error| Error::Parse {
-            name: String::new(),
-            error,
-        })?;
+        let darc = lytkit_archive::Compression::detect(data)
+            .decode(data)
+            .and_then(|raw| lytkit_archive::read_files(&raw))
+            .map_err(|error| Error::Parse {
+                name: String::new(),
+                error,
+            })?;
         Ok(DarcAccessor::new(&darc))
     }
 }
@@ -289,6 +292,16 @@ mod tests {
 
     fn archive() -> DarcAccessor {
         DarcAccessor::read(&fixture("archive_LZ.bin")).unwrap()
+    }
+
+    #[test]
+    fn sarc_lookup() {
+        let mut s = lytkit_archive::Sarc::new(lytkit_archive::Endian::Little);
+        s.add("blyt/a.bflyt", alloc::vec![42]).unwrap();
+        let data = lytkit_archive::yaz0::encode(&s.write().unwrap()).unwrap();
+        let files = DarcAccessor::read(&data).unwrap();
+        assert_eq!(&*files.find("A.BFLYT").unwrap(), &[42]);
+        assert!(files.find("blyt/a.bflyt").is_some());
     }
 
     #[test]
