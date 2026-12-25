@@ -46,16 +46,6 @@ pub fn decode_sheet(
             sheets.sheet_format.into(),
         )))?;
     let height = sheets.sheet_height;
-    // Some narrow BC4 sheets store only the lower rows at the 128-pixel pitch.
-    let mut padded;
-    let data = if format == 16 && sheets.sheet_width == 64 && data.len() == usize::from(height) * 32
-    {
-        padded = data.to_vec();
-        padded.resize(usize::from(height) * 64, 0);
-        &padded
-    } else {
-        data
-    };
     let mut image = decode(
         data,
         sheets.sheet_width,
