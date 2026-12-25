@@ -24,6 +24,7 @@ fn structurally_edited_layout_renders() {
 
     let root_name = file.root_pane().unwrap().pane.name.to_str().into_owned();
     let new_pane = PaneNode::new(lytkit_format::layout::Pane {
+        cafe_data: [0; 8],
         flags: 1,
         origin: 4,
         alpha: 255,

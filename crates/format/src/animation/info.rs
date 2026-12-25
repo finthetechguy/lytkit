@@ -62,7 +62,7 @@ impl AnimTarget {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnimEntry {
     /// Name of the pane or material.
-    pub name: FixedName<0x14>,
+    pub name: FixedName<28>,
     /// Whether the name is a pane or a material.
     pub target: AnimTarget,
     /// Bytes after the target, normally zero.
@@ -345,7 +345,7 @@ fn read_table<T>(
 
 fn read_entry(r: &Reader<'_>, start: usize) -> Result<AnimEntry> {
     let mut e = r.at(start)?;
-    let name = FixedName::read(&mut e)?;
+    let name = FixedName::read_width(&mut e, if r.cafe.is_some() { 28 } else { 20 })?;
     let tag_count = usize::from(e.u8()?);
     let target = AnimTarget::from_u8(e.u8()?);
     let reserved = e.array()?;
@@ -424,7 +424,8 @@ fn read_track(r: &Reader<'_>, start: usize) -> Result<AnimTrack> {
 
 fn write_entry(w: &mut Writer, e: &AnimEntry) -> Result<()> {
     let start = w.pos();
-    e.name.write(w);
+    e.name
+        .write_width(w, if w.cafe.is_some() { 28 } else { 20 })?;
     w.u8(count_u8(e.tags.len(), w.pos())?);
     w.u8(e.target.to_u8());
     w.bytes(&e.reserved);

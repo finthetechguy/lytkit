@@ -183,7 +183,10 @@ impl Layout {
         if pane.is_empty() {
             return Err(Error::invalid("group member name is empty", 0));
         }
-        let fixed = FixedName::<0x10>::new(pane)
+        if self.flavor() == crate::Flavor::Ctr && pane.len() > 16 {
+            return Err(Error::invalid("invalid group member name", 0));
+        }
+        let fixed = FixedName::<24>::new(pane)
             .ok_or_else(|| Error::invalid("invalid group member name", 0))?;
         let target = self
             .group_mut(group)

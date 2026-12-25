@@ -86,6 +86,7 @@ fn quad() -> TexCoords {
 
 fn pane(n: &str, kind: PaneKind, x: f32, size: (f32, f32)) -> Pane {
     Pane {
+        cafe_data: [0; 8],
         flags: 1,
         origin: 4,
         alpha: 255,
@@ -156,6 +157,7 @@ fn material(n: &str, maps: usize, stages: usize, extras: bool) -> Material {
         blend: extras.then_some(BlendMode::DEFAULT),
         blend_alpha: extras.then_some(BlendMode::DEFAULT),
         texture_only: false,
+        cafe: None,
         high_flags: 0,
     }
 }
@@ -170,6 +172,7 @@ pub fn layout() -> Layout {
         extra: Vec::new(),
     });
     let mut text = TextBox {
+        cafe: None,
         buffer_size: 0,
         material: 2,
         font: 0,

@@ -111,6 +111,18 @@ pub const KNOWN_VERSIONS: &[(FileKind, Flavor, u32)] = &[
     (FileKind::Layout, Flavor::Ctr, 0x0202_0000),
     (FileKind::Animation, Flavor::Ctr, 0x0202_0000),
     (FileKind::Texture, Flavor::Ctr, 0x0202_0000),
+    (FileKind::Layout, Flavor::Cafe, 0x0202_0000),
+    (FileKind::Layout, Flavor::Cafe, 0x0400_0000),
+    (FileKind::Layout, Flavor::Cafe, 0x0500_0000),
+    (FileKind::Layout, Flavor::Cafe, 0x0502_0000),
+    (FileKind::Animation, Flavor::Cafe, 0x0202_0000),
+    (FileKind::Animation, Flavor::Cafe, 0x0400_0000),
+    (FileKind::Animation, Flavor::Cafe, 0x0500_0000),
+    (FileKind::Animation, Flavor::Cafe, 0x0502_0000),
+    (FileKind::Texture, Flavor::Cafe, 0x0202_0000),
+    (FileKind::Texture, Flavor::Cafe, 0x0400_0000),
+    (FileKind::Texture, Flavor::Cafe, 0x0500_0000),
+    (FileKind::Texture, Flavor::Cafe, 0x0502_0000),
     (FileKind::Font, Flavor::Ctr, 0x0300_0000),
 ];
 
@@ -197,6 +209,7 @@ impl FileHeader {
             return Err(r.invalid_at(size_at, "header size is smaller than 0x14"));
         }
         let version = r.u32()?;
+        r.cafe = (magic[0] == b'F' && r.endian() == Endian::Big).then_some(version);
         let file_size = r.u32()?;
         let section_count = r.u16()?;
         let reserved = r.u16()?;
@@ -222,6 +235,7 @@ impl FileHeader {
         let header_size = u16::try_from(Self::SIZE + self.extra.len())
             .map_err(|_| crate::Error::invalid("header is too large", w.pos()))?;
         w.u16(header_size);
+        w.cafe = (self.magic[0] == b'F' && self.endian == Endian::Big).then_some(self.version);
         w.u32(self.version);
         let file_size = w.reserve_u32();
         let section_count = w.reserve_u16();

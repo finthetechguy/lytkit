@@ -37,6 +37,18 @@ impl<const N: usize> FixedName<N> {
         String::from_utf8_lossy(self.bytes())
     }
 
+    pub(crate) fn read_width(r: &mut Reader<'_>, width: usize) -> Result<Self> {
+        let mut name = Self::default();
+        name.0[..width].copy_from_slice(r.bytes(width)?);
+        Ok(name)
+    }
+    pub(crate) fn write_width(&self, w: &mut Writer, width: usize) -> Result<()> {
+        if self.0[width..].iter().any(|&x| x != 0) {
+            return Err(Error::invalid("name exceeds field width", w.pos()));
+        }
+        w.bytes(&self.0[..width]);
+        Ok(())
+    }
     /// Reads the field.
     pub fn read(r: &mut Reader<'_>) -> Result<Self> {
         Ok(FixedName(r.array::<N>()?))

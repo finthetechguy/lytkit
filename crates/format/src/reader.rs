@@ -37,6 +37,7 @@ pub struct Reader<'a> {
     pos: usize,
     base: usize,
     endian: Endian,
+    pub(crate) cafe: Option<u32>,
 }
 
 macro_rules! read_int {
@@ -67,6 +68,7 @@ impl<'a> Reader<'a> {
             pos: 0,
             base: 0,
             endian,
+            cafe: None,
         }
     }
 
@@ -173,6 +175,7 @@ impl<'a> Reader<'a> {
             pos: 0,
             base: self.base + start,
             endian: self.endian,
+            cafe: self.cafe,
         })
     }
 

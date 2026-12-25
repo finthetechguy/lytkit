@@ -35,6 +35,7 @@ fn sample_layout() -> Layout {
         bottom_right: Vec2::new(1.0, 1.0),
     };
     let make_pane = |name: &str, kind: PaneKind| Pane {
+        cafe_data: [0; 8],
         flags: 1,
         origin: 4,
         alpha: 255,
@@ -47,6 +48,7 @@ fn sample_layout() -> Layout {
         kind,
     };
     let mut text = TextBox {
+        cafe: None,
         buffer_size: 4,
         material: 0,
         font: 0,
@@ -82,6 +84,7 @@ fn sample_layout() -> Layout {
         blend: None,
         blend_alpha: None,
         texture_only: false,
+        cafe: None,
         high_flags: 0,
     };
     let mut root = PaneNode::new(make_pane("RootPane", PaneKind::Null { extra: vec![] }));
