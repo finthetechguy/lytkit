@@ -20,9 +20,6 @@ A toolkit for NintendoWare-format layout files. It can read, draw, convert and e
 
 Archives can be plain darc, or darc compressed with LZ10 or LZ11, etc. Switch support is planned...
 
-> [!WARNING]  
-> Wii U support is in beta and has not been fully tested, some archives/files may be inaccurate or fail.
-
 ## Install
 
 Prebuilt binaries for Windows, macOS and Linux are on the [releases page](https://github.com/finthetechguy/lytkit/releases).
