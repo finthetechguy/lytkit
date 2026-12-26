@@ -277,3 +277,40 @@ fn check_reports_broken_names() {
     assert!(!ok);
     assert!(err.contains("warning: blyt/a.bclyt: "), "{err}");
 }
+
+#[test]
+fn cafe_retexture_preserves_archive_on_error() {
+    let dir = fixture_dir("cafe_retexture");
+    let archive = path(&dir, "textures.arc");
+    let mut texture = fixtures::texture(TextureFormat::Rgba8, 8, 8);
+    let png = lytkit_convert::bclim_to_png(&texture.write().unwrap()).unwrap();
+    fs::write(dir.join("image.png"), png).unwrap();
+    texture.header.magic = *b"FLIM";
+    texture.header.endian = lytkit_format::Endian::Big;
+    texture.format = TextureFormat::Other(0x1000_0fe4);
+    let mut sarc = lytkit_archive::Sarc::new(lytkit_format::Endian::Big);
+    sarc.add("timg/a.bflim", texture.write().unwrap()).unwrap();
+    let bytes = sarc.write().unwrap();
+    fs::write(&archive, &bytes).unwrap();
+    let spec = format!("timg/a.bflim={}", path(&dir, "image.png"));
+    let patch = path(&dir, "patch.toml");
+    fs::write(
+        &patch,
+        r#"[[edit]]
+type = "retexture"
+texture = "timg/a.bflim"
+file = "image.png"
+format = "rgba8"
+"#,
+    )
+    .unwrap();
+    for args in [
+        vec!["retexture", &archive, &spec],
+        vec!["retexture", &archive, &spec, "--format", "rgba8"],
+        vec!["patch", &archive, "--patch", &patch, "-o", &archive],
+    ] {
+        let (ok, _, err) = run(&args);
+        assert!(!ok && err.contains("unsupported BFLIM"), "{err}");
+        assert_eq!(fs::read(&archive).unwrap(), bytes);
+    }
+}

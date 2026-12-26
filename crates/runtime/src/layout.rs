@@ -1,5 +1,6 @@
 //! A layout instance: pane state over a shared parsed layout.
 
+use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -90,6 +91,7 @@ pub struct Pane {
     frame_materials: Vec<usize>,
     text: Option<TextState>,
     origin: u8,
+    parent_anchor: Option<u8>,
     /// Shown or hidden. A hidden pane hides its children too.
     pub visible: bool,
     /// Whether this pane's alpha multiplies into its children's.
@@ -151,6 +153,7 @@ impl Pane {
                 _ => None,
             },
             origin: p.origin,
+            parent_anchor: None,
             visible: p.visible(),
             influences_alpha: p.influences_alpha(),
             alpha: p.alpha,
@@ -323,17 +326,92 @@ pub struct Layout {
     panes: Vec<Pane>,
     materials: Vec<Material>,
     textures: Vec<String>,
+    displacement_maps: Vec<bool>,
+    parts: BTreeMap<usize, (Vec2, Layout)>,
     animations: Vec<Animation>,
     next_animation: u32,
     offset: Vec2,
 }
 
 impl Layout {
-    /// Loads `<name>.bclyt`; the extension is optional.
+    /// Loads a BCLYT or BFLYT layout; the extension is optional.
     pub fn create(resources: &Resources, name: &str) -> Result<Layout, Error> {
-        let base = strip_ext(name, ".bclyt");
-        let resource = resources.layout(&alloc::format!("{base}.bclyt"))?;
-        Ok(Layout::new(resource, base))
+        let (base, resource) = load_named(name, ".bclyt", ".bflyt", |path| resources.layout(path))?;
+        let mut layout = Layout::new(resource, base);
+        layout.resolve_parts(resources)?;
+        Ok(layout)
+    }
+
+    /// Loads available Cafe parts, leaving anchors empty when their files are absent.
+    pub fn resolve_parts(&mut self, resources: &Resources) -> Result<(), Error> {
+        let mut remaining = 4096;
+        self.load_parts(resources, &mut Vec::new(), &mut remaining, None)
+    }
+
+    /// The layout attached to a Cafe part pane, by pane index.
+    pub fn part(&self, index: usize) -> Option<&Layout> {
+        self.parts.get(&index).map(|(_, layout)| layout)
+    }
+
+    fn load_parts(
+        &mut self,
+        resources: &Resources,
+        path: &mut Vec<String>,
+        remaining: &mut usize,
+        inherited: Option<(&lytkit_format::layout::Part<'_>, &lytkit_format::Layout)>,
+    ) -> Result<(), Error> {
+        if self.resource.flavor() != lytkit_format::Flavor::Cafe {
+            return Ok(());
+        }
+        if path.iter().any(|n| n.eq_ignore_ascii_case(&self.name)) {
+            return Err(Error::AttachLoop);
+        }
+        if path.len() >= 32 || *remaining == 0 {
+            return Err(Error::PartLimit);
+        }
+        *remaining -= 1;
+        path.push(self.name.clone());
+        let mut parts = BTreeMap::new();
+        let parse = |error| Error::Parse {
+            name: self.name.clone(),
+            error,
+        };
+        for (index, node) in self.resource.panes().enumerate() {
+            let Some(part) = node.pane.cafe_part().map_err(parse)? else {
+                continue;
+            };
+            let base = strip_ext(&part.layout, ".bflyt");
+            if base.is_empty() {
+                continue;
+            }
+            let mut file = match resources.layout(&alloc::format!("{base}.bflyt")) {
+                Ok(file) => file,
+                Err(Error::NotFound(_)) => continue,
+                Err(error) => return Err(error),
+            };
+            // A nested replacement uses the resource tables of the file that supplied it.
+            let owner = inherited
+                .filter(|(outer, _)| {
+                    outer.overrides.iter().any(|o| {
+                        o.name == node.pane.name
+                            && o.pane.as_ref().is_some_and(|s| &s.magic == b"prt1")
+                    })
+                })
+                .map_or(self.resource.as_ref(), |(_, owner)| owner);
+            for property in &part.overrides {
+                if !property.name.to_str().is_empty() {
+                    property
+                        .apply(Arc::make_mut(&mut file), owner)
+                        .map_err(parse)?;
+                }
+            }
+            let mut child = Layout::new(file, base);
+            child.load_parts(resources, path, remaining, Some((&part, owner)))?;
+            parts.insert(index, (part.scale, child));
+        }
+        path.pop();
+        self.parts = parts;
+        Ok(())
     }
 
     /// An instance of a parsed layout.
@@ -345,9 +423,41 @@ impl Layout {
             .enumerate()
             .map(|(i, m)| Material::new(m, i, textures.len()))
             .collect();
+        let mut displacement_maps = Vec::new();
+        if resource.flavor() == lytkit_format::Flavor::Cafe {
+            displacement_maps.resize(textures.len(), false);
+            for m in resource.materials() {
+                let Some(c) = &m.cafe else {
+                    continue;
+                };
+                for (i, stage) in c.stages.iter().enumerate() {
+                    let count = match stage[0] {
+                        9 | 11 => 1,
+                        10 => 2,
+                        _ => continue,
+                    };
+                    for map in m.tex_maps.iter().skip(i + 1).take(count) {
+                        if let Some(flag) = displacement_maps.get_mut(usize::from(map.texture)) {
+                            *flag = true;
+                        }
+                    }
+                }
+            }
+        }
         let mut panes = Vec::new();
         if let Some(root) = resource.root_pane() {
             add_panes(root, None, materials.len(), &mut panes);
+            if resource.flavor() == lytkit_format::Flavor::Cafe {
+                for pane in &mut panes {
+                    let axis = |v: u8| match v & 3 {
+                        1 => 0,
+                        2 => 2,
+                        _ => 1,
+                    };
+                    pane.parent_anchor = Some(pane.origin >> 4);
+                    pane.origin = axis(pane.origin) + 3 * axis(pane.origin >> 2);
+                }
+            }
         }
         Layout {
             resource,
@@ -355,10 +465,17 @@ impl Layout {
             panes,
             materials,
             textures,
+            displacement_maps,
+            parts: BTreeMap::new(),
             animations: Vec::new(),
             next_animation: 0,
             offset: Vec2::default(),
         }
+    }
+
+    /// Whether the Wii U layout binds this texture as a displacement map.
+    pub fn is_displacement_map(&self, index: usize) -> bool {
+        self.displacement_maps.get(index).copied().unwrap_or(false)
     }
 
     /// The name it was made with, without the extension.
@@ -483,7 +600,7 @@ impl Layout {
         true
     }
 
-    /// Loads `<name>.bclan` (the extension is optional) and binds it to this layout.
+    /// Loads a BCLAN or BFLAN animation (the extension is optional) and binds it to this layout.
     ///
     /// Textures the animation names that `resources` cannot find are skipped when it plays.
     pub fn create_animation(
@@ -492,8 +609,7 @@ impl Layout {
         name: &str,
         binding: &Binding,
     ) -> Result<AnimationId, Error> {
-        let base = strip_ext(name, ".bclan");
-        let file = resources.animation(&alloc::format!("{base}.bclan"))?;
+        let (base, file) = load_named(name, ".bclan", ".bflan", |path| resources.animation(path))?;
         self.bind_animation(file, base, binding, |t| resources.texture(t).is_ok())
     }
 
@@ -624,11 +740,31 @@ impl Layout {
         }
         let start = parent.mul(&Mtx34::translate(base));
         self.calculate_pane(0, &start, alpha, influences);
+        for (&index, (scale, child)) in &mut self.parts {
+            let pane = &self.panes[index];
+            let matrix =
+                pane.global_matrix
+                    .mul(&Mtx34::srt(Vec3::default(), Vec3::default(), *scale));
+            child.calculate_from(&matrix, pane.global_alpha, pane.influences_alpha);
+        }
     }
 
     fn calculate_pane(&mut self, index: usize, parent: &Mtx34, alpha: f32, influences: bool) {
+        let pane = &self.panes[index];
+        let mut position = pane.translate;
+        if let (Some(anchor), Some(i)) = (pane.parent_anchor, pane.parent) {
+            let parent = &self.panes[i];
+            let corner = parent.top_left();
+            let factor = |bits: u8| match bits & 3 {
+                1 => 0.0,
+                2 => 1.0,
+                _ => 0.5,
+            };
+            position.x += corner.x + factor(anchor) * parent.size.x;
+            position.y += corner.y - factor(anchor >> 2) * parent.size.y;
+        }
         let pane = &mut self.panes[index];
-        pane.global_matrix = parent.mul(&Mtx34::srt(pane.translate, pane.rotate, pane.scale));
+        pane.global_matrix = parent.mul(&Mtx34::srt(position, pane.rotate, pane.scale));
         pane.global_alpha = f32::from(pane.alpha) / 255.0 * if influences { alpha } else { 1.0 };
         let (matrix, alpha, influences) =
             (pane.global_matrix, pane.global_alpha, pane.influences_alpha);
@@ -648,6 +784,25 @@ fn add_panes(node: &PaneNode, parent: Option<usize>, materials: usize, out: &mut
     for child in &node.children {
         add_panes(child, Some(index), materials, out);
     }
+}
+
+fn load_named<'a, T>(
+    name: &'a str,
+    ctr: &str,
+    cafe: &str,
+    load: impl Fn(&str) -> Result<T, Error>,
+) -> Result<(&'a str, T), Error> {
+    for ext in [ctr, cafe] {
+        let base = strip_ext(name, ext);
+        if base != name {
+            return Ok((base, load(name)?));
+        }
+    }
+    let file = match load(&alloc::format!("{name}{ctr}")) {
+        Err(Error::NotFound(_)) => load(&alloc::format!("{name}{cafe}")),
+        result => result,
+    }?;
+    Ok((name, file))
 }
 
 /// `name` without `ext` at its end, ignoring ASCII case.
@@ -684,6 +839,56 @@ mod tests {
         assert_eq!(b.name(), "layout");
         assert!(Arc::ptr_eq(a.resource(), b.resource()));
         assert!(Layout::create(&res, "missing").is_err());
+    }
+
+    #[test]
+    fn cafe_names_and_ctr_precedence() {
+        let mut file = fixtures::layout();
+        file.blocks.clear();
+        file.header.magic = *b"FLYT";
+        file.header.endian = lytkit_format::Endian::Big;
+        let mut anim = fixtures::animation();
+        anim.blocks.clear();
+        anim.header.magic = *b"FLAN";
+        anim.header.endian = lytkit_format::Endian::Big;
+        let mut archive = lytkit_archive::Sarc::new(lytkit_format::Endian::Big);
+        archive
+            .add("blyt/menu.bflyt", file.write().unwrap())
+            .unwrap();
+        archive
+            .add("anim/open.bflan", anim.write().unwrap())
+            .unwrap();
+        let resources = |archive: &lytkit_archive::Sarc| {
+            Resources::new(DarcAccessor::read(&archive.write().unwrap()).unwrap())
+        };
+        let res = resources(&archive);
+        let mut menu = Layout::create(&res, "menu").unwrap();
+        assert_eq!(menu.name(), "menu");
+        assert!(Layout::create(&res, "menu.bclyt").is_err());
+        for name in ["open", "open.BFLAN"] {
+            let id = menu
+                .create_animation(&res, name, &Binding::default())
+                .unwrap();
+            assert_eq!(menu.animation(id).unwrap().name(), "open");
+        }
+        archive
+            .add("menu.bclyt", fixtures::layout().write().unwrap())
+            .unwrap();
+        archive
+            .add("open.bclan", fixtures::animation().write().unwrap())
+            .unwrap();
+        let res = resources(&archive);
+        let mut ctr = Layout::create(&res, "menu").unwrap();
+        assert_eq!(ctr.resource().flavor(), lytkit_format::Flavor::Ctr);
+        assert_eq!(
+            Layout::create(&res, "menu.BFLYT")
+                .unwrap()
+                .resource()
+                .flavor(),
+            lytkit_format::Flavor::Cafe
+        );
+        ctr.create_animation(&res, "open", &Binding::default())
+            .unwrap();
     }
 
     #[test]

@@ -7,7 +7,7 @@ use lytkit_convert::format_from_name;
 use serde::Deserialize;
 
 use crate::pack::{finish, size_changes};
-use crate::unpack::read_darc;
+use crate::unpack::read_archive;
 use crate::{Error, FileSize, edit, read_file};
 
 /// A list of edits, as read from a `patch.toml`.
@@ -96,13 +96,13 @@ impl Patch {
 
     /// Applies the edits to an archive file, plain or compressed.
     pub fn apply(&self, stored: &[u8]) -> Result<Patched, Error> {
-        let (original, compression) = read_darc(stored)?;
+        let (original, compression, kind) = read_archive(stored)?;
         let mut darc = original.clone();
         let mut warnings = Vec::new();
         for edit in &self.edits {
             warnings.extend(apply(&mut darc, edit)?);
         }
-        let (data, _) = finish(&darc, Some(stored), compression)?;
+        let (data, _) = finish(&darc, Some(stored), compression, kind)?;
         Ok(Patched {
             changed: size_changes(&original, &darc),
             data,

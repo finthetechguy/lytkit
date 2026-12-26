@@ -184,8 +184,6 @@ pub struct TexCoordGen {
 }
 
 impl TexCoordGen {
-    const SIZE: usize = 4;
-
     fn read(r: &mut Reader<'_>) -> Result<Self> {
         Ok(TexCoordGen {
             kind: r.u8()?,
@@ -363,11 +361,27 @@ impl BlendMode {
     }
 }
 
+/// Extra Wii U material records.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CafeMaterial {
+    /// Extra word per coordinate generator.
+    pub generator_data: Vec<u32>,
+    /// Colour mode, alpha mode and two reserved bytes per stage.
+    pub stages: Vec<[u8; 4]>,
+    /// Rotation and scale for indirect sampling.
+    pub indirect: Option<[f32; 3]>,
+    /// Projection position, scale and flags.
+    pub projections: Vec<([f32; 4], u32)>,
+    /// Font shadow endpoints.
+    pub shadow: Option<[Rgba; 2]>,
+}
 /// One material.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Material {
     /// Name of the material.
-    pub name: FixedName<0x14>,
+    pub name: FixedName<28>,
+    /// Wii U shader settings.
+    pub cafe: Option<CafeMaterial>,
     /// Colour where the texture is 0.
     pub black: Rgba,
     /// Colour where the texture is 1.
@@ -447,22 +461,36 @@ impl Material {
 
     /// Reads one material.
     pub fn read(r: &mut Reader<'_>) -> Result<Self> {
-        let name = FixedName::read(r)?;
+        let mut cafe = r.cafe.map(|_| CafeMaterial::default());
+        let name = FixedName::read_width(r, if cafe.is_some() { 28 } else { 20 })?;
         let black = Rgba::read(r)?;
         let white = Rgba::read(r)?;
         let mut tev_constants = [Rgba::default(); 5];
-        for c in &mut tev_constants {
-            *c = Rgba::read(r)?;
+        if cafe.is_none() {
+            for c in &mut tev_constants {
+                *c = Rgba::read(r)?;
+            }
         }
         let flags = r.u32()?;
         let count = |shift: u32, mask: u32| (flags >> shift & mask) as usize;
         let bit = |shift: u32| flags >> shift & 1 != 0;
         let tex_maps = read_list(r, count(0, 3), TexMap::SIZE, TexMap::read).context("tex_map")?;
         let tex_srts = read_list(r, count(2, 3), TexSrt::SIZE, TexSrt::read).context("tex_srt")?;
-        let tex_coord_gens = read_list(r, count(4, 3), TexCoordGen::SIZE, TexCoordGen::read)
-            .context("tex_coord_gen")?;
-        let tev_stages =
-            read_list(r, count(6, 7), TevStage::SIZE, TevStage::read).context("tev")?;
+        let mut tex_coord_gens = Vec::new();
+        for _ in 0..count(4, 3) {
+            tex_coord_gens.push(TexCoordGen::read(r).context("tex_coord_gen")?);
+            if let Some(c) = &mut cafe {
+                c.generator_data.push(r.u32()?);
+            }
+        }
+        let tev_stages = if let Some(c) = &mut cafe {
+            for _ in 0..count(6, 7) {
+                c.stages.push(r.array()?);
+            }
+            Vec::new()
+        } else {
+            read_list(r, count(6, 7), TevStage::SIZE, TevStage::read).context("tev")?
+        };
         let alpha_compare = bit(9)
             .then(|| AlphaCompare::read(r))
             .transpose()
@@ -475,7 +503,20 @@ impl Material {
             .then(|| BlendMode::read(r))
             .transpose()
             .context("blend_alpha")?;
+        if let Some(c) = &mut cafe {
+            if bit(14) {
+                c.indirect = Some([r.f32()?, r.f32()?, r.f32()?]);
+            }
+            for _ in 0..count(15, 3) {
+                c.projections
+                    .push(([r.f32()?, r.f32()?, r.f32()?, r.f32()?], r.u32()?));
+            }
+            if bit(17) {
+                c.shadow = Some([Rgba::read(r)?, Rgba::read(r)?]);
+            }
+        }
         Ok(Material {
+            cafe,
             name,
             black,
             white,
@@ -501,6 +542,17 @@ impl Material {
                 Ok(len as u32)
             }
         };
+        let (stages, high) = if let Some(c) = &self.cafe {
+            (
+                c.stages.len(),
+                (self.high_flags & !0x3c000)
+                    | u32::from(c.indirect.is_some()) << 14
+                    | limit(c.projections.len(), 3, "too many projections")? << 15
+                    | u32::from(c.shadow.is_some()) << 17,
+            )
+        } else {
+            (self.tev_stages.len(), self.high_flags)
+        };
         Ok(limit(self.tex_maps.len(), 3, "more than 3 texture maps")?
             | limit(self.tex_srts.len(), 3, "more than 3 texture transforms")? << 2
             | limit(
@@ -508,27 +560,40 @@ impl Material {
                 3,
                 "more than 3 texture coordinate generators",
             )? << 4
-            | limit(self.tev_stages.len(), 7, "more than 7 TEV stages")? << 6
+            | limit(stages, 7, "more than 7 TEV stages")? << 6
             | u32::from(self.alpha_compare.is_some()) << 9
             | u32::from(self.blend.is_some()) << 10
             | u32::from(self.texture_only) << 11
             | u32::from(self.blend_alpha.is_some()) << 12
-            | self.high_flags & !KNOWN_FLAGS)
+            | high & !KNOWN_FLAGS)
     }
 
     /// Writes one material.
     pub fn write(&self, w: &mut Writer) -> Result<()> {
         let flags = self.flags().map_err(|e| e.shifted(w.pos()))?;
-        self.name.write(w);
+        self.name
+            .write_width(w, if self.cafe.is_some() { 28 } else { 20 })?;
         self.black.write(w);
         self.white.write(w);
-        for c in &self.tev_constants {
-            c.write(w);
+        if self.cafe.is_none() {
+            for c in &self.tev_constants {
+                c.write(w);
+            }
         }
         w.u32(flags);
         self.tex_maps.iter().for_each(|v| v.write(w));
         self.tex_srts.iter().for_each(|v| v.write(w));
-        self.tex_coord_gens.iter().for_each(|v| v.write(w));
+        for (i, g) in self.tex_coord_gens.iter().enumerate() {
+            g.write(w);
+            if let Some(c) = &self.cafe {
+                w.u32(c.generator_data.get(i).copied().unwrap_or_default());
+            }
+        }
+        if let Some(c) = &self.cafe {
+            for stage in &c.stages {
+                w.bytes(stage);
+            }
+        }
         self.tev_stages.iter().for_each(|v| v.write(w));
         if let Some(v) = &self.alpha_compare {
             v.write(w);
@@ -538,6 +603,24 @@ impl Material {
         }
         if let Some(v) = &self.blend_alpha {
             v.write(w);
+        }
+        if let Some(c) = &self.cafe {
+            if let Some(t) = c.indirect {
+                for x in t {
+                    w.f32(x);
+                }
+            }
+            for (t, flags) in &c.projections {
+                for &x in t {
+                    w.f32(x);
+                }
+                w.u32(*flags);
+            }
+            if let Some(colors) = c.shadow {
+                for color in colors {
+                    color.write(w);
+                }
+            }
         }
         Ok(())
     }
@@ -574,7 +657,7 @@ impl Materials {
                 .context(("Material", i));
             };
             let mut m = r.at(at).context(("Material", i))?;
-            if m.remaining() < FIXED_SIZE {
+            if m.remaining() < if m.cafe.is_some() { 40 } else { FIXED_SIZE } {
                 return Err(m.invalid_at(at, "material is cut short")).context(("Material", i));
             }
             materials.push(Material::read(&mut m).context(("Material", i))?);
@@ -621,6 +704,7 @@ mod tests {
             blend: None,
             blend_alpha: None,
             texture_only: false,
+            cafe: None,
             high_flags: 0,
         };
         let full = Material {
@@ -658,6 +742,7 @@ mod tests {
             blend: Some(BlendMode::DEFAULT),
             blend_alpha: Some(BlendMode::DEFAULT),
             texture_only: true,
+            cafe: None,
             high_flags: 0x8000_0000,
             ..plain.clone()
         };

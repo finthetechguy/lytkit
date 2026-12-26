@@ -107,12 +107,18 @@ pub enum Compression {
     Lz10,
     /// A darc inside backward LZ data.
     Blz,
+    /// Yaz0 data.
+    Yaz0,
 }
 
 impl Compression {
     /// Detects the compression from the header or footer.
     pub fn detect(data: &[u8]) -> Compression {
-        if is_blz_container(data) {
+        if data.starts_with(b"Yaz0") {
+            Compression::Yaz0
+        } else if data.starts_with(b"SARC") {
+            Compression::None
+        } else if is_blz_container(data) {
             Compression::Blz
         } else if lz11::is_lz11(data) {
             Compression::Lz11
@@ -126,6 +132,7 @@ impl Compression {
     /// Removes the compression from `data`.
     pub fn decode(self, data: &[u8]) -> Result<Cow<'_, [u8]>> {
         Ok(match self {
+            Compression::Yaz0 => Cow::Owned(crate::yaz0::decode(data).context("Yaz0")?),
             Compression::Blz => Cow::Owned(blz::decode(data).context("blz")?),
             Compression::None => Cow::Borrowed(data),
             Compression::Lz11 => Cow::Owned(lz11::decode(data).context("lz11")?),
@@ -137,6 +144,7 @@ impl Compression {
     pub fn encode(self, data: Vec<u8>) -> Result<Vec<u8>> {
         match self {
             Compression::None => Ok(data),
+            Compression::Yaz0 => crate::yaz0::encode(&data),
             Compression::Blz => blz::encode(&data),
             Compression::Lz11 => lz11::encode(&data),
             Compression::Lz10 => lz10::encode(&data),
@@ -625,7 +633,7 @@ fn find_route(dir: &Dir, parts: &[&str], route: &mut Vec<usize>) -> bool {
         let found = match child {
             Node::Dir(d) if is_dot(&d.name) => find_route(d, parts, route),
             Node::Dir(d) => !rest.is_empty() && d.name == *first && find_route(d, rest, route),
-            Node::File(f) => rest.is_empty() && f.name == *first,
+            Node::File(f) => split_path(&f.name).eq(parts.iter().copied()),
         };
         if found {
             return true;

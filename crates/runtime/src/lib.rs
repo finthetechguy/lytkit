@@ -92,6 +92,8 @@ pub enum Error {
     NoPane(String),
     /// A layout cannot be attached to itself or to a layout attached to it.
     AttachLoop,
+    /// Part expansion exceeded the depth or instance limit.
+    PartLimit,
 }
 
 impl fmt::Display for Error {
@@ -103,6 +105,7 @@ impl fmt::Display for Error {
             Error::NoGroup(name) => write!(f, "{name}: no group to bind to"),
             Error::NoLayout => write!(f, "no such layout"),
             Error::NoPane(name) => write!(f, "{name}: no such pane"),
+            Error::PartLimit => write!(f, "too many nested layout parts"),
             Error::AttachLoop => write!(f, "layouts cannot be attached in a loop"),
         }
     }

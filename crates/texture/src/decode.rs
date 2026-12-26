@@ -115,6 +115,9 @@ pub fn gpu_format(v: u16) -> TextureFormat {
 
 /// Decodes a texture file's image.
 pub fn decode_texture(texture: &lytkit_format::Texture) -> Result<Image, Error> {
+    if let Some(surface) = texture.gx2() {
+        return crate::gx2::decode(&texture.data, texture.width, texture.height, surface);
+    }
     decode(
         &texture.data,
         usize::from(texture.width),

@@ -56,6 +56,8 @@ pub struct ArchiveInfo {
 pub enum ArchiveKind {
     /// A darc archive.
     Darc,
+    /// A SARC archive.
+    Sarc,
 }
 
 /// Compression kinds.
@@ -71,12 +73,15 @@ pub enum CompressionKind {
     Lz10,
     /// Backward LZ.
     Blz,
+    /// Yaz0.
+    Yaz0,
 }
 
 impl From<Compression> for CompressionKind {
     fn from(compression: Compression) -> Self {
         match compression {
             Compression::Lz11 => CompressionKind::Lz11,
+            Compression::Yaz0 => CompressionKind::Yaz0,
             Compression::Blz => CompressionKind::Blz,
             Compression::Lz10 => CompressionKind::Lz10,
             _ => CompressionKind::None,

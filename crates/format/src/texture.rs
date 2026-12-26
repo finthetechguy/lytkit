@@ -131,7 +131,32 @@ pub struct Texture {
     pub data: Vec<u8>,
 }
 
+/// Wii U image layout from the FLIM footer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gx2Surface {
+    /// Byte alignment.
+    pub alignment: u16,
+    /// FLIM pixel format.
+    pub format: u8,
+    /// GX2 tile mode.
+    pub tile_mode: u8,
+    /// Bank and pipe selection.
+    pub swizzle: u8,
+}
 impl Texture {
+    /// Surface layout for Wii U textures.
+    pub fn gx2(&self) -> Option<Gx2Surface> {
+        if self.header.magic != *b"FLIM" || self.header.endian != Endian::Big {
+            return None;
+        }
+        let [a, b, format, mode] = self.format.to_u32().to_be_bytes();
+        Some(Gx2Surface {
+            alignment: u16::from_be_bytes([a, b]),
+            format,
+            tile_mode: mode & 31,
+            swizzle: mode >> 5,
+        })
+    }
     /// Reads a texture.
     pub fn read(data: &[u8]) -> Result<Texture> {
         let Some(start) = data.len().checked_sub(TEXTURE_FOOTER_SIZE) else {
@@ -139,7 +164,11 @@ impl Texture {
         };
         let footer = Reader::new(data, Endian::Little).sub(start, TEXTURE_FOOTER_SIZE)?;
         let mut r = footer.clone();
-        let magic = FileKind::Texture.magic(Flavor::Ctr);
+        let magic = if data[start..].starts_with(b"FLIM") {
+            *b"FLIM"
+        } else {
+            FileKind::Texture.magic(Flavor::Ctr)
+        };
         let (header, file_size, count) = FileHeader::read(&mut r, magic)?;
         if !header.extra.is_empty() {
             return Err(r.invalid_at(6, "texture header size is not 0x14"));
@@ -154,7 +183,11 @@ impl Texture {
         let imag_size = r.u32()?;
         let width = r.u16()?;
         let height = r.u16()?;
-        let format = TextureFormat::from_u32(r.u32()?);
+        let format = if r.cafe.is_some() {
+            TextureFormat::Other(r.u32()?)
+        } else {
+            TextureFormat::from_u32(r.u32()?)
+        };
         let image_size = r.u32_usize()?;
         if image_size != start {
             return Err(r.invalid_at(

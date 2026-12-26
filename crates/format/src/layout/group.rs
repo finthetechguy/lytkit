@@ -1,5 +1,6 @@
 //! Groups: named lists of panes (`grp1`), nested between `grs1` and `gre1`.
 
+use crate::animation::tag::group_width;
 use alloc::vec::Vec;
 
 use crate::error::{Context, Error, Result};
@@ -20,9 +21,9 @@ pub const GROUP_CHILDREN_END: [u8; 4] = *b"gre1";
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Group {
     /// Name of the group.
-    pub name: FixedName<0x10>,
+    pub name: FixedName<32>,
     /// Names of the panes in the group.
-    pub panes: Vec<FixedName<0x10>>,
+    pub panes: Vec<FixedName<24>>,
     /// Field after the pane count, normally zero.
     pub reserved: u16,
 }
@@ -30,12 +31,18 @@ pub struct Group {
 impl Group {
     /// Reads the section body.
     pub fn read(r: &mut Reader<'_>) -> Result<Self> {
-        let name = FixedName::read(r)?;
-        let count = usize::from(r.u16()?);
-        let reserved = r.u16()?;
-        let count = r.check_count(count, 0x10)?;
+        let name = FixedName::read_width(r, group_width(r.cafe))?;
+        let (a, b) = (r.u16()?, r.u16()?);
+        let (count, reserved) = if group_width(r.cafe) == 32 {
+            (b, a)
+        } else {
+            (a, b)
+        };
+        let count = usize::from(count);
+        let width = if r.cafe.is_some() { 24 } else { 16 };
+        let count = r.check_count(count, width)?;
         let panes = (0..count)
-            .map(|i| FixedName::read(r).context(("pane", i)))
+            .map(|i| FixedName::read_width(r, width).context(("pane", i)))
             .collect::<Result<_>>()?;
         Ok(Group {
             name,
@@ -46,12 +53,19 @@ impl Group {
 
     /// Writes the section body.
     pub fn write(&self, w: &mut Writer) -> Result<()> {
-        self.name.write(w);
+        self.name.write_width(w, group_width(w.cafe))?;
         let count = u16::try_from(self.panes.len())
             .map_err(|_| Error::invalid("too many panes in a group", w.pos()))?;
-        w.u16(count);
-        w.u16(self.reserved);
-        self.panes.iter().for_each(|p| p.write(w));
+        if group_width(w.cafe) == 32 {
+            w.u16(self.reserved);
+            w.u16(count);
+        } else {
+            w.u16(count);
+            w.u16(self.reserved);
+        }
+        for p in &self.panes {
+            p.write_width(w, if w.cafe.is_some() { 24 } else { 16 })?;
+        }
         Ok(())
     }
 }

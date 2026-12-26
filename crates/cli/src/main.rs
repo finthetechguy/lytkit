@@ -45,7 +45,7 @@ struct Cli {
 enum Cmd {
     /// Show a summary of a layout, animation, texture, font or archive.
     Info {
-        /// The file: raw, `.arc`, or BLZ, LZ10 or LZ11 data such as `*_LZ.bin`.
+        /// A plain file or a BLZ, LZ10, LZ11 or Yaz0 stream.
         file: PathBuf,
         /// Print JSON.
         #[arg(long)]
@@ -53,7 +53,7 @@ enum Cmd {
     },
     /// List the files in an archive with their sizes.
     List {
-        /// The `.arc` or `*_LZ.bin` archive.
+        /// A darc or SARC archive, plain or compressed.
         archive: PathBuf,
     },
     /// Show the pane tree of a layout, with pane kinds and materials.
@@ -68,7 +68,7 @@ enum Cmd {
     },
     /// Write every file in an archive to a folder.
     Extract {
-        /// The `.arc` or `*_LZ.bin` archive.
+        /// A darc or SARC archive, plain or compressed.
         archive: PathBuf,
         /// Folder to write into; created if needed.
         #[arg(short, long)]
@@ -76,7 +76,7 @@ enum Cmd {
     },
     /// Write an archive as an editable project: TOML layouts and animations, PNG textures.
     Unpack {
-        /// The `.arc` or `*_LZ.bin` archive.
+        /// A darc or SARC archive, plain or compressed.
         archive: PathBuf,
         /// Project folder to write; must be new or empty.
         #[arg(short, long)]
@@ -95,7 +95,7 @@ enum Cmd {
     },
     /// Edit an archive in place of a full unpack, and report size changes.
     Patch {
-        /// The `.arc` or `*_LZ.bin` archive.
+        /// A darc or SARC archive, plain or compressed.
         archive: PathBuf,
         /// Replace a file, as `PATH=file`. Repeat for more.
         #[arg(long = "replace")]
@@ -112,7 +112,7 @@ enum Cmd {
         /// An archive, a `project.toml` file or a project folder.
         source: PathBuf,
     },
-    /// Compress a file as LZ11, LZ10 or BLZ.
+    /// Compress a file as LZ11, LZ10, Yaz0 or BLZ.
     Compress {
         /// The file to compress.
         input: PathBuf,
@@ -125,8 +125,11 @@ enum Cmd {
         /// Write backward LZ data.
         #[arg(long, conflicts_with = "lz10")]
         blz: bool,
+        /// Write Yaz0 data.
+        #[arg(long, conflicts_with_all = ["lz10","blz"])]
+        yaz0: bool,
     },
-    /// Decompress BLZ, LZ10 or LZ11 data.
+    /// Decompress BLZ, LZ10, Yaz0 or LZ11 data.
     Decompress {
         /// The compressed file.
         input: PathBuf,
@@ -136,9 +139,12 @@ enum Cmd {
     },
     /// Draw a layout to a PNG.
     Render {
-        /// The `.arc` or `*_LZ.bin` archive, or a folder with `blyt/`, `timg/`, `anim/` and `font/`.
+        /// The `.arc`, `.szs` or `*_LZ.bin` archive, or a folder with `blyt/`, `timg/`, `anim/` and `font/`.
         source: PathBuf,
-        /// Name of the layout, with or without `.bclyt`.
+        /// Additional archive or folder for parts and other resources, searched after the source.
+        #[arg(long = "resource")]
+        extra_sources: Vec<PathBuf>,
+        /// Name of the layout, with or without `.bclyt` or `.bflyt`.
         layout: String,
         /// The PNG to write. With `--frames`, each frame goes to `<name>_<frame>.png` next to it.
         #[arg(short, long)]
@@ -178,9 +184,9 @@ enum Cmd {
         #[command(subcommand)]
         command: textures::TexturesCmd,
     },
-    /// Export a BCFNT font's glyph sheets as PNGs and a character list with widths.
+    /// Export a BCFNT or BFFNT font's glyph sheets as PNGs and a character list with widths.
     Font {
-        /// The `.bcfnt` font file.
+        /// The `.bcfnt` or `.bffnt` font file.
         file: PathBuf,
         /// Output directory; created if needed.
         #[arg(short, long)]
@@ -188,7 +194,7 @@ enum Cmd {
     },
     /// Replace one or more textures inside an archive with PNG images.
     Retexture {
-        /// The `.arc` or `*_LZ.bin` archive.
+        /// A darc or SARC archive, plain or compressed.
         archive: PathBuf,
         /// Replacements as `NAME=file.png`.
         replacements: Vec<String>,
@@ -201,7 +207,7 @@ enum Cmd {
     },
     /// Set a material's white and/or black colour inside an archive.
     Recolor {
-        /// The `.arc` or `*_LZ.bin` archive.
+        /// A darc or SARC archive, plain or compressed.
         archive: PathBuf,
         /// Name of the layout, with or without `.bclyt`.
         layout: String,
@@ -219,7 +225,7 @@ enum Cmd {
     },
     /// Set a text box pane's string inside an archive.
     SetText {
-        /// The `.arc` or `*_LZ.bin` archive.
+        /// A darc or SARC archive, plain or compressed.
         archive: PathBuf,
         /// Name of the layout, with or without `.bclyt`.
         layout: String,
@@ -258,10 +264,12 @@ fn main() -> ExitCode {
             out,
             lz10,
             blz,
-        } => archive::compress(&input, &out, lz10, blz),
+            yaz0,
+        } => archive::compress(&input, &out, lz10, blz, yaz0),
         Cmd::Decompress { input, out } => archive::decompress(&input, &out),
         Cmd::Render {
             source,
+            extra_sources,
             layout,
             out,
             anims,
@@ -275,6 +283,7 @@ fn main() -> ExitCode {
             console_rounding,
         } => render::run(&render::Options {
             source,
+            extra_sources,
             layout,
             out,
             anims,
@@ -363,14 +372,14 @@ impl Input {
     }
 
     pub(crate) fn is_archive(&self) -> bool {
-        darc::is_darc(&self.data)
+        darc::is_darc(&self.data) || self.data.starts_with(b"SARC")
     }
 
     pub(crate) fn archive(&self, path: &Path) -> Result<Darc, String> {
         if !self.is_archive() {
-            return Err(format!("{}: not a darc archive", path.display()));
+            return Err(format!("{}: not a darc archive or SARC", path.display()));
         }
-        Darc::read(&self.data).map_err(|e| format!("{}: {e}", path.display()))
+        lytkit_archive::read_files(&self.data).map_err(|e| format!("{}: {e}", path.display()))
     }
 }
 

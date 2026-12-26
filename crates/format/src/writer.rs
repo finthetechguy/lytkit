@@ -26,6 +26,7 @@ impl Slot {
 pub struct Writer {
     buf: Vec<u8>,
     endian: Endian,
+    pub(crate) cafe: Option<u32>,
 }
 
 macro_rules! write_int {
@@ -46,6 +47,7 @@ impl Writer {
         Writer {
             buf: Vec::new(),
             endian,
+            cafe: None,
         }
     }
 

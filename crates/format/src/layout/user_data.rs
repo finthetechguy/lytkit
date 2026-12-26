@@ -97,23 +97,27 @@ impl UserData {
             w.u8(e.reserved);
             slots.push((start, name, data));
         }
-        let in_turn = self
-            .entries
-            .iter()
-            .any(|e| matches!(e.value, UserDataValue::String(_)));
-        for (i, (e, &(start, name, data))) in self.entries.iter().zip(&slots).enumerate() {
-            if !matches!(e.value, UserDataValue::String(_)) {
-                w.align(4);
-            }
-            w.patch_offset(data, start).context(("entry", i))?;
-            match &e.value {
-                // The stored count gives the length, so a zero byte inside is kept.
-                UserDataValue::String(s) => {
-                    w.bytes(s.as_bytes());
-                    w.u8(0);
+        let cafe = w.cafe.is_some();
+        let in_turn = cafe
+            || self
+                .entries
+                .iter()
+                .any(|e| matches!(e.value, UserDataValue::String(_)));
+        if cafe {
+            for (e, &(start, _, data)) in self.entries.iter().zip(&slots) {
+                if !matches!(e.value, UserDataValue::String(_)) {
+                    w.patch_offset(data, start)?;
+                    write_value(w, &e.value);
                 }
-                UserDataValue::Ints(v) => v.iter().for_each(|&x| w.i32(x)),
-                UserDataValue::Floats(v) => v.iter().for_each(|&x| w.f32(x)),
+            }
+        }
+        for (i, (e, &(start, name, data))) in self.entries.iter().zip(&slots).enumerate() {
+            if !cafe || matches!(e.value, UserDataValue::String(_)) {
+                if !matches!(e.value, UserDataValue::String(_)) {
+                    w.align(4);
+                }
+                w.patch_offset(data, start).context(("entry", i))?;
+                write_value(w, &e.value);
             }
             if in_turn {
                 w.patch_offset(name, start).context(("entry", i))?;
@@ -131,6 +135,17 @@ impl UserData {
     }
 }
 
+fn write_value(w: &mut Writer, value: &UserDataValue) {
+    match value {
+        // The stored count gives the length, so a zero byte inside is kept.
+        UserDataValue::String(s) => {
+            w.bytes(s.as_bytes());
+            w.u8(0);
+        }
+        UserDataValue::Ints(v) => v.iter().for_each(|&x| w.i32(x)),
+        UserDataValue::Floats(v) => v.iter().for_each(|&x| w.f32(x)),
+    }
+}
 fn read_entry(r: &mut Reader<'_>) -> Result<UserDataEntry> {
     let start = r.pos();
     let name_offset = r.u32_usize()?;

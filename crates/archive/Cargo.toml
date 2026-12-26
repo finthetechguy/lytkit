@@ -1,6 +1,6 @@
 [package]
 name = "lytkit-archive"
-description = "Read and write darc archives, and LZ10 and LZ11 data"
+description = "Read and write darc and SARC archives with BLZ, LZ10, LZ11 and Yaz0 compression"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

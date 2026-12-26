@@ -51,7 +51,7 @@ impl Stage {
         Stage::default()
     }
 
-    /// Loads `<name>.bclyt` from `resources` and adds it.
+    /// Loads a BCLYT or BFLYT layout from `resources` and adds it.
     pub fn create(&mut self, resources: &Rc<Resources>, name: &str) -> Result<LayoutId, Error> {
         let layout = Layout::create(resources, name)?;
         Ok(self.add(layout, resources.clone()))
@@ -101,7 +101,7 @@ impl Stage {
         self.slot(id).map(|s| &s.resources)
     }
 
-    /// Loads `<name>.bclan` from the layout's resources and binds it to the layout.
+    /// Loads a BCLAN or BFLAN animation from the layout's resources and binds it to the layout.
     pub fn create_animation(
         &mut self,
         id: LayoutId,

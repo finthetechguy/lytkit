@@ -1,7 +1,7 @@
 //! Layout animation files (`CLAN`): which groups an animation is for, and the curves it plays.
 
 mod info;
-mod tag;
+pub(crate) mod tag;
 
 pub use info::{
     AnimEntry, AnimInfo, AnimTagCurves, AnimTarget, AnimTrack, HermiteKey, Keys, StepKey,
@@ -17,7 +17,7 @@ use crate::section::{RawSection, SectionWriter, read_sections};
 /// An animation file.
 ///
 /// Sections are kept in file order, so writing an animation that was read gives the same bytes. `pah1`
-/// and other sections with no typed model are kept raw. Only 3DS animations are typed for now.
+/// and other sections with no typed model are kept raw.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Animation {
     /// The file header.
@@ -52,8 +52,12 @@ impl Animation {
         for s in &sections {
             let mut r = s.reader();
             let block = match &s.magic {
-                b"pat1" if magic == ctr => AnimBlock::Tag(AnimTag::read(&mut r).context("pat1")?),
-                b"pai1" if magic == ctr => AnimBlock::Info(AnimInfo::read(&mut r).context("pai1")?),
+                b"pat1" if magic == ctr || r.cafe.is_some() => {
+                    AnimBlock::Tag(AnimTag::read(&mut r).context("pat1")?)
+                }
+                b"pai1" if magic == ctr || r.cafe.is_some() => {
+                    AnimBlock::Info(AnimInfo::read(&mut r).context("pai1")?)
+                }
                 _ => AnimBlock::Raw(s.to_raw()),
             };
             blocks.push(block);

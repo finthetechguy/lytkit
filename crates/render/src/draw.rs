@@ -25,6 +25,7 @@ use crate::texture::{Sampler, TextureImage};
 pub struct MaterialShader {
     samplers: Vec<Sampler>,
     tev: TevProgram,
+    cafe: Option<crate::cafe::Combiner>,
     blend: BlendState,
     rounding: ColorRounding,
 }
@@ -34,6 +35,7 @@ impl MaterialShader {
     pub fn new(samplers: Vec<Sampler>, tev: TevProgram, blend: BlendState) -> MaterialShader {
         MaterialShader {
             samplers,
+            cafe: None,
             tev,
             blend,
             rounding: ColorRounding::Nearest,
@@ -52,11 +54,15 @@ impl Shader for MaterialShader {
     }
 
     fn shade(&self, frag: &Fragment, dst: [u8; 4]) -> Option<[u8; 4]> {
-        let mut tex = [[0u8; 4]; 3];
-        for (slot, sampler) in tex.iter_mut().zip(&self.samplers) {
-            *slot = sampler.sample_rounded(frag, self.rounding);
-        }
-        let out = self.tev.run(frag.color, &tex);
+        let out = if let Some(c) = &self.cafe {
+            c.shade(frag, &self.samplers)
+        } else {
+            let mut tex = [[0u8; 4]; 3];
+            for (slot, sampler) in tex.iter_mut().zip(&self.samplers) {
+                *slot = sampler.sample_rounded(frag, self.rounding);
+            }
+            self.tev.run(frag.color, &tex)
+        };
         self.blend
             .passes(out[3])
             .then(|| self.blend.blend(out, dst))
@@ -84,6 +90,7 @@ pub struct Renderer<'r> {
     pub color_rounding: ColorRounding,
     /// The eye to draw for; one image without shifts by default.
     pub view: StereoView,
+    nvidia_bc5: bool,
     resources: &'r Resources,
     pub(crate) cache: Cache,
 }
@@ -92,12 +99,20 @@ impl<'r> Renderer<'r> {
     /// A renderer that finds textures and fonts through `resources`.
     pub fn new(resources: &'r Resources) -> Renderer<'r> {
         Renderer {
+            nvidia_bc5: false,
             bounding_outline: None,
             color_rounding: ColorRounding::Nearest,
             view: StereoView::default(),
             resources,
             cache: Cache::default(),
         }
+    }
+
+    /// Selects NVIDIA BC5 interpolation for Wii U textures and resets cached textures.
+    pub fn with_nvidia_bc5(mut self) -> Self {
+        self.nvidia_bc5 = true;
+        self.cache.textures.clear();
+        self
     }
 
     /// The resources it draws from.
@@ -115,7 +130,7 @@ impl<'r> Renderer<'r> {
             .resources
             .texture(name)
             .ok()
-            .and_then(|t| TextureImage::new(&t).ok())
+            .and_then(|t| TextureImage::for_renderer(&t, self.nvidia_bc5).ok())
             .map(Arc::new);
         self.cache.textures.insert(key, image.clone());
         image
@@ -163,6 +178,9 @@ impl<'r> Renderer<'r> {
         };
         for pane in panes.iter().filter_map(|&p| layout.panes().get(p)) {
             draw.pane(pane);
+            if let Some(child) = layout.part(pane.index()) {
+                draw.renderer.render(child, draw.target);
+            }
         }
     }
 
@@ -186,10 +204,13 @@ impl<'r> Renderer<'r> {
             .and_then(|s| s.image.as_ref())
             .is_some_and(|t| t.is_luminance());
         let tev = TevProgram::new(file, state, luminance);
-        Some(
-            MaterialShader::new(samplers, tev, BlendState::new(file))
-                .with_color_rounding(self.color_rounding),
-        )
+        let mut shader = MaterialShader::new(samplers, tev, BlendState::new(file))
+            .with_color_rounding(self.color_rounding);
+        shader.cafe = file
+            .cafe
+            .as_ref()
+            .map(|c| crate::cafe::Combiner::new(c, state, file, layout));
+        Some(shader)
     }
 }
 
@@ -231,7 +252,31 @@ impl Draw<'_, '_> {
             let shader = self.renderer.material_shader(self.layout, material);
             self.shaders.insert(material, shader);
         }
-        if let Some(Some(shader)) = self.shaders.get(&material) {
+        if let Some(Some(shader)) = self.shaders.get_mut(&material) {
+            if let Some(c) = &mut shader.cafe {
+                let screen = Vec2::new(
+                    self.target.width() as f32 * 0.5,
+                    self.target.height() as f32 * 0.5,
+                );
+                let layout_size = self.layout.size();
+                let scale = Vec2::new(
+                    if layout_size.x > 0.0 {
+                        self.target.width() as f32 / layout_size.x
+                    } else {
+                        1.0
+                    },
+                    if layout_size.y > 0.0 {
+                        self.target.height() as f32 / layout_size.y
+                    } else {
+                        1.0
+                    },
+                );
+                let pane = Vec2::new(
+                    (quad[0].pos[0] + quad[2].pos[0]) * 0.5,
+                    (quad[0].pos[1] + quad[2].pos[1]) * 0.5,
+                );
+                c.set_centers(screen, pane, scale);
+            }
             draw_quad(self.target, shader, quad);
         }
     }
@@ -486,7 +531,16 @@ impl Shader for Solid {
 
 fn decode_sheet(glyphs: &GlyphSheets, index: usize) -> Option<TextureImage> {
     let size = glyphs.sheet_size as usize;
-    let data = glyphs.data.get(index * size..(index + 1) * size)?;
+    let start = index.checked_mul(size)?;
+    let data = glyphs.data.get(start..start.checked_add(size)?)?;
+    if glyphs.cafe_alignment.is_some() {
+        let image = lytkit_texture::gx2::decode_sheet(data, glyphs, index).ok()?;
+        return TextureImage::from_gx2(
+            image,
+            lytkit_format::TextureFormat::Other(glyphs.sheet_format.into()),
+        )
+        .ok();
+    }
     TextureImage::from_data(
         data,
         usize::from(glyphs.sheet_width),
@@ -595,6 +649,43 @@ mod tests {
         let empty = Resources::new(lytkit_runtime::MultiAccessor::new());
         lyt.panes_mut()[text].text_mut().unwrap().set_text("0123");
         assert!(draw(&lyt, &empty).pixels().iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn cafe_bc4_glyph_on_second_sheet() {
+        let mut data = alloc::vec![0; 8192];
+        // The top left block on sheet one sits in lane three, with rows stored bottom up.
+        let start = 4096 + 2960;
+        data[start] = 255;
+        let mut indices = 0u64;
+        for (i, pixel) in b"#...##..#...####".iter().enumerate() {
+            if *pixel == b'.' {
+                indices |= 1 << (3 * i);
+            }
+        }
+        data[start + 2..start + 8].copy_from_slice(&indices.to_le_bytes()[..6]);
+        let sheets = GlyphSheets {
+            cafe_alignment: Some(8192),
+            cell_width: 4,
+            cell_height: 4,
+            baseline: 3,
+            max_char_width: 4,
+            sheet_size: 4096,
+            sheet_count: 2,
+            sheet_format: 12,
+            columns: 25,
+            rows: 12,
+            sheet_width: 128,
+            sheet_height: 64,
+            data,
+        };
+        let image = decode_sheet(&sheets, 1).unwrap();
+        for (i, pixel) in b"#####...##..#...".iter().enumerate() {
+            let alpha = if *pixel == b'#' { 255 } else { 0 };
+            assert_eq!(image.texel(i % 4, i / 4), [255, 255, 255, alpha]);
+        }
+        assert_eq!(decode_sheet(&sheets, 0).unwrap().texel(0, 0)[3], 0);
+        assert!(decode_sheet(&sheets, 2).is_none());
     }
 
     #[test]

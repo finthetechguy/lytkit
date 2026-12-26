@@ -10,6 +10,7 @@
 extern crate alloc;
 
 pub mod blend;
+mod cafe;
 pub mod draw;
 pub mod raster;
 pub mod scene;

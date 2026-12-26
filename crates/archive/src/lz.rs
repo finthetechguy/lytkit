@@ -42,11 +42,12 @@ pub(crate) fn inflate(
     src: &[u8],
     mut pos: usize,
     size: usize,
+    flag_mask: u8,
     token: impl Fn(&[u8], &mut usize) -> Result<(usize, usize)>,
 ) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(size);
     while out.len() < size {
-        let flags = *src.get(pos).ok_or_else(|| eof(src, pos, 1))?;
+        let flags = *src.get(pos).ok_or_else(|| eof(src, pos, 1))? ^ flag_mask;
         pos += 1;
         for bit in (0..8).rev() {
             if out.len() >= size {
@@ -80,6 +81,7 @@ pub(crate) fn deflate(
     out: &mut Vec<u8>,
     max_run: usize,
     min_dist: usize,
+    flag_mask: u8,
     mut push: impl FnMut(&mut Vec<u8>, usize, usize, usize),
 ) {
     let mut finder = MatchFinder::new(src, max_run, min_dist);
@@ -102,11 +104,12 @@ pub(crate) fn deflate(
             finder.skip_to(pos + 1);
         }
         if len >= MIN_RUN {
-            out[flags_at] |= 0x80 >> tokens;
+            out[flags_at] |= !flag_mask & (0x80 >> tokens);
             push(out, len, dist, pos);
             finder.insert_range(pos, pos + len);
             pos += len;
         } else {
+            out[flags_at] |= flag_mask & (0x80 >> tokens);
             out.push(src[pos]);
             finder.insert_range(pos, pos + 1);
             pos += 1;

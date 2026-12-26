@@ -264,6 +264,32 @@ fn has_ext(path: &Path, exts: &[&str]) -> bool {
         .is_some_and(|e| exts.iter().any(|x| x.eq_ignore_ascii_case(e)))
 }
 
+/// Visits loose Wii U files and members of nested SARC archives.
+pub fn visit_cafe(root: &Path, mut visit: impl FnMut(&[u8])) {
+    fn unpack(data: &[u8], visit: &mut impl FnMut(&[u8])) {
+        if data.starts_with(b"SARC") || data.starts_with(b"Yaz0") {
+            let raw = Compression::detect(data).decode(data).unwrap();
+            if raw.starts_with(b"SARC") {
+                for entry in lytkit_archive::Sarc::read(&raw).unwrap().entries() {
+                    unpack(&entry.data, visit);
+                }
+            } else {
+                visit(&raw);
+            }
+        } else {
+            visit(data);
+        }
+    }
+    for path in files_with_ext(
+        root,
+        &[
+            "arc", "sarc", "szs", "lyarc", "pack", "bflyt", "bflan", "bflim", "bffnt",
+        ],
+    ) {
+        unpack(&fs::read(path).unwrap(), &mut visit);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

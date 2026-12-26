@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use lytkit_archive::{Compression, Darc};
+use lytkit_archive::{Darc, Sarc};
 use lytkit_build::edit;
 
 use crate::Input;
@@ -35,7 +35,7 @@ pub(crate) fn retexture(
         outln!("replaced {}", done.path);
     }
 
-    write_archive(&darc, loaded.compression, out.unwrap_or(archive))
+    write_archive(&darc, &loaded, out.unwrap_or(archive))
 }
 
 pub(crate) fn recolor(
@@ -57,7 +57,7 @@ pub(crate) fn recolor(
     let path = edit::recolor(&mut darc, layout_name, material_name, white, black)
         .map_err(|e| format!("{}: {e}", archive.display()))?;
     outln!("recolored {material_name} in {path}");
-    write_archive(&darc, loaded.compression, out.unwrap_or(archive))
+    write_archive(&darc, &loaded, out.unwrap_or(archive))
 }
 
 pub(crate) fn set_text(
@@ -72,13 +72,18 @@ pub(crate) fn set_text(
     let path = edit::set_text(&mut darc, layout_name, pane_name, text)
         .map_err(|e| format!("{}: {e}", archive.display()))?;
     outln!("updated {pane_name} in {path}");
-    write_archive(&darc, loaded.compression, out.unwrap_or(archive))
+    write_archive(&darc, &loaded, out.unwrap_or(archive))
 }
 
-fn write_archive(darc: &Darc, compression: Compression, dest: &Path) -> Result<(), String> {
-    let bytes = darc
-        .write_container(compression)
-        .map_err(|e| format!("{}: {e}", dest.display()))?;
+fn write_archive(darc: &Darc, loaded: &Input, dest: &Path) -> Result<(), String> {
+    let bytes = if loaded.data.starts_with(b"SARC") {
+        let mut sarc = Sarc::read(&loaded.data).map_err(|e| e.to_string())?;
+        sarc.update(darc).map_err(|e| e.to_string())?;
+        sarc.write().and_then(|raw| loaded.compression.encode(raw))
+    } else {
+        darc.write_container(loaded.compression)
+    }
+    .map_err(|e| format!("{}: {e}", dest.display()))?;
     if let Some(parent) = dest.parent()
         && !parent.as_os_str().is_empty()
     {

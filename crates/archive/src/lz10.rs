@@ -53,7 +53,7 @@ pub fn decode_with_limit(src: &[u8], limit: usize) -> Result<Vec<u8>> {
     // One flag byte and eight 2-byte tokens make the densest group.
     let possible = (src.len() / 17 + 1).saturating_mul(8 * MAX_RUN);
     lz::check_size(size, limit, possible)?;
-    lz::inflate(src, pos, size, token)
+    lz::inflate(src, pos, size, 0, token)
 }
 
 // Reads a back reference as (length, distance).
@@ -77,7 +77,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(src.len() / 2 + 16);
     out.push(MAGIC);
     out.extend_from_slice(&(src.len() as u32).to_le_bytes()[..3]);
-    lz::deflate(src, &mut out, MAX_RUN, MIN_DIST, |out, len, dist, _| {
+    lz::deflate(src, &mut out, MAX_RUN, MIN_DIST, 0, |out, len, dist, _| {
         let d = dist - 1;
         out.extend_from_slice(&[((len - 3) << 4 | d >> 8) as u8, d as u8]);
     });

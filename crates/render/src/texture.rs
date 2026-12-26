@@ -25,17 +25,99 @@ pub struct TextureImage {
     padded_height: usize,
     format: TextureFormat,
     texels: Vec<[u8; 4]>,
+    bc5: Vec<[u16; 2]>,
+}
+
+// NVIDIA weights use a denominator of 257 so byte endpoints expand to full UNORM16.
+fn nvidia_channel(block: &[u8]) -> [u16; 16] {
+    let a = u16::from(block[0]);
+    let b = u16::from(block[1]);
+    let bits = u64::from_le_bytes(block.try_into().unwrap()) >> 16;
+    core::array::from_fn(|i| {
+        let index = ((bits >> (3 * i)) & 7) as usize;
+        let weight = if a > b {
+            [0, 257, 36, 72, 113, 144, 185, 221][index]
+        } else {
+            match index {
+                6 => return 0,
+                7 => return u16::MAX,
+                _ => [0, 257, 48, 96, 161, 209][index],
+            }
+        };
+        a * (257 - weight) + b * weight
+    })
 }
 
 impl TextureImage {
+    pub(crate) fn for_renderer(texture: &Texture, nvidia: bool) -> Result<Self, Error> {
+        let Some(surface) = texture.gx2().filter(|s| nvidia && s.format == 17) else {
+            return Self::new(texture);
+        };
+        let (w, h) = (usize::from(texture.width), usize::from(texture.height));
+        let mut bc5 = Vec::new();
+        let image = lytkit_texture::gx2::decode_with_bc5(
+            &texture.data,
+            texture.width,
+            texture.height,
+            surface,
+            |x, y, block| {
+                if bc5.is_empty() {
+                    bc5.resize(w * h, [0; 2]);
+                }
+                let r = nvidia_channel(&block[..8]);
+                let g = nvidia_channel(&block[8..]);
+                for j in 0..4.min(h - y) {
+                    for i in 0..4.min(w - x) {
+                        let k = j * 4 + i;
+                        bc5[(y + j) * w + x + i] = [r[k], g[k]];
+                    }
+                }
+            },
+        )?;
+        let mut result = Self::from_gx2(image, texture.format)?;
+        result.bc5 = bc5;
+        Ok(result)
+    }
+
+    fn normalized(&self, x: usize, y: usize) -> [f32; 4] {
+        if let Some(&[r, g]) = self.bc5.get(y * self.padded_width + x) {
+            let r = f32::from(r) / 65535.;
+            return [r, r, r, f32::from(g) / 65535.];
+        }
+        self.texel(x, y).map(|v| f32::from(v) / 255.)
+    }
+
     /// Decodes a texture file.
     pub fn new(texture: &Texture) -> Result<TextureImage, Error> {
+        if texture.gx2().is_some() {
+            let image = lytkit_texture::decode_texture(texture)?;
+            return Self::from_gx2(image, texture.format);
+        }
         TextureImage::from_data(
             &texture.data,
             usize::from(texture.width),
             usize::from(texture.height),
             texture.format,
         )
+    }
+
+    pub(crate) fn from_gx2(
+        image: lytkit_texture::Image,
+        format: TextureFormat,
+    ) -> Result<Self, Error> {
+        let (width, height) = (image.width, image.height);
+        if width == 0 || height == 0 {
+            return Err(Error::Size { width, height });
+        }
+        Ok(Self {
+            width,
+            height,
+            bc5: Vec::new(),
+            padded_width: width,
+            padded_height: height,
+            format,
+            texels: image.pixels.as_chunks::<4>().0.to_vec(),
+        })
     }
 
     /// Decodes stored pixels of a `width` × `height` texture.
@@ -64,6 +146,7 @@ impl TextureImage {
         Ok(TextureImage {
             width: width.max(1),
             height: height.max(1),
+            bc5: Vec::new(),
             padded_width: pw,
             padded_height: ph,
             format,
@@ -151,6 +234,56 @@ impl TextureImage {
         }
         sum.map(|v| ((v + 0x8000) >> 16) as u8)
     }
+
+    fn sample_f32(&self, uv: [f32; 2], wrap: [Wrap; 2], filter: Filter) -> [f32; 4] {
+        if !uv[0].is_finite() || !uv[1].is_finite() {
+            return [0.0; 4];
+        }
+        let (pw, ph) = (self.padded_width as f32, self.padded_height as f32);
+        let s = uv[0] * (self.width as f32 / pw);
+        let t = 1.0 - uv[1] * (self.height as f32 / ph);
+        let (x, y) = (s * pw, t * ph);
+        if !is_linear(filter) {
+            let col = wrap_index(libm::floorf(x) as i64, self.padded_width, wrap[0]);
+            let row = wrap_index(libm::floorf(y) as i64, self.padded_height, wrap[1]);
+            return self.normalized(col, self.padded_height - 1 - row);
+        }
+        let fx = x - 0.5;
+        let fy = y - 0.5;
+        let x0 = libm::floorf(fx);
+        let y0 = libm::floorf(fy);
+        let (ax, ay) = (fx - x0, fy - y0);
+        let cols = [
+            wrap_index(x0 as i64, self.padded_width, wrap[0]),
+            wrap_index(x0 as i64 + 1, self.padded_width, wrap[0]),
+        ];
+        let rows = [
+            wrap_index(y0 as i64, self.padded_height, wrap[1]),
+            wrap_index(y0 as i64 + 1, self.padded_height, wrap[1]),
+        ];
+        let weights = if self.bc5.is_empty() {
+            [
+                [(1. - ax) * (1. - ay), ax * (1. - ay)],
+                [(1. - ax) * ay, ax * ay],
+            ]
+        } else {
+            // Round the cross term once so the four weights still sum to one.
+            let x = libm::roundf(ax * 256.);
+            let y = libm::roundf(ay * 256.);
+            let xy = libm::roundf(x * y / 256.);
+            [[256. - x - y + xy, x - xy], [y - xy, xy]].map(|row| row.map(|w| w / 256.))
+        };
+        let mut sum = [0.0f32; 4];
+        for (j, &row) in rows.iter().enumerate() {
+            for (i, &col) in cols.iter().enumerate() {
+                let texel = self.normalized(col, self.padded_height - 1 - row);
+                for c in 0..4 {
+                    sum[c] += texel[c] * weights[j][i];
+                }
+            }
+        }
+        sum
+    }
 }
 
 fn is_linear(filter: Filter) -> bool {
@@ -213,6 +346,26 @@ impl Sampler {
     /// least one pixel.
     pub fn sample(&self, frag: &Fragment) -> [u8; 4] {
         self.sample_rounded(frag, ColorRounding::Nearest)
+    }
+
+    pub(crate) fn sample_shifted_f32(&self, frag: &Fragment, shift: [f32; 2]) -> [f32; 4] {
+        let Some(image) = &self.image else {
+            return [0.0; 4];
+        };
+        let set = self.uv_set.min(2);
+        let mut uv = frag.uv[set];
+        let mut g = frag.gradients[set];
+        if let Some(m) = &self.matrix {
+            let p = m.apply(lytkit_format::Vec2::new(uv[0], uv[1]));
+            uv = [p.x, p.y];
+            g = transform_gradient(m, g);
+        }
+        let filter = if texels_per_pixel(g, image) <= 1.0001 {
+            self.mag_filter
+        } else {
+            self.min_filter
+        };
+        image.sample_f32([uv[0] + shift[0], uv[1] + shift[1]], self.wrap, filter)
     }
 
     pub(crate) fn sample_rounded(&self, frag: &Fragment, rounding: ColorRounding) -> [u8; 4] {
@@ -292,6 +445,23 @@ mod tests {
         assert!(
             console[0] <= near[0] && console[1] >= near[1],
             "{console:?}"
+        );
+    }
+
+    #[test]
+    fn bc5_endpoint_weights() {
+        let mut block = (0..8)
+            .fold(0u64, |bits, i| bits | (i << (16 + 3 * i)))
+            .to_le_bytes();
+        block[1] = 1;
+        assert_eq!(
+            nvidia_channel(&block)[..8],
+            [0, 257, 48, 96, 161, 209, 0, 65535]
+        );
+        block.swap(0, 1);
+        assert_eq!(
+            nvidia_channel(&block)[..8],
+            [257, 0, 221, 185, 144, 113, 72, 36]
         );
     }
 

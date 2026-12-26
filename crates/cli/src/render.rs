@@ -8,7 +8,7 @@ use std::sync::Arc;
 use clap::ValueEnum;
 use lytkit_format::{Font, Rgba, Vec2};
 use lytkit_render::{ColorRounding, Scene, Target};
-use lytkit_runtime::{Binding, DarcAccessor, FolderAccessor, Layout, Resources};
+use lytkit_runtime::{Binding, DarcAccessor, FolderAccessor, Layout, MultiAccessor, Resources};
 
 use crate::Input;
 
@@ -19,12 +19,17 @@ pub(crate) enum Screen {
     Top,
     /// 320x240.
     Bottom,
+    /// 1280x720.
+    Tv,
+    /// 854x480.
+    Drc,
 }
 
 /// What to draw and where to write it.
 #[derive(Debug)]
 pub(crate) struct Options {
     pub(crate) source: PathBuf,
+    pub(crate) extra_sources: Vec<PathBuf>,
     pub(crate) layout: String,
     pub(crate) out: PathBuf,
     pub(crate) anims: Vec<String>,
@@ -39,7 +44,16 @@ pub(crate) struct Options {
 }
 
 pub(crate) fn run(opts: &Options) -> Result<(), String> {
-    let res = resources(&opts.source)?;
+    let mut files = MultiAccessor::new();
+    for source in std::iter::once(&opts.source).chain(&opts.extra_sources) {
+        if source.is_dir() {
+            files.push(FolderAccessor::new(source));
+        } else {
+            let raw = fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
+            files.push(DarcAccessor::read(&raw).map_err(|e| format!("{}: {e}", source.display()))?);
+        }
+    }
+    let res = Resources::new(files);
     for spec in &opts.fonts {
         let (name, path) = spec
             .split_once('=')
@@ -59,10 +73,17 @@ pub(crate) fn run(opts: &Options) -> Result<(), String> {
         None => match opts.screen {
             Screen::Top => lytkit_render::Screen::Top.size(),
             Screen::Bottom => lytkit_render::Screen::Bottom.size(),
+            Screen::Tv => (1280, 720),
+            Screen::Drc => (854, 480),
         },
     };
 
     let mut layout = Layout::create(&res, &opts.layout).map_err(|e| e.to_string())?;
+    let mut missing = std::collections::BTreeSet::new();
+    missing_parts(&layout, &mut missing);
+    for name in missing {
+        errln!("warning: missing part {name}, supply its archive or folder with --resource");
+    }
     let binding = parse_binding(opts.bind.as_deref());
     for name in &opts.anims {
         layout
@@ -98,13 +119,19 @@ pub(crate) fn run(opts: &Options) -> Result<(), String> {
     }
 }
 
-fn resources(source: &Path) -> Result<Resources, String> {
-    if source.is_dir() {
-        return Ok(Resources::new(FolderAccessor::new(source)));
+fn missing_parts(layout: &Layout, missing: &mut std::collections::BTreeSet<String>) {
+    if layout.resource().flavor() != lytkit_format::Flavor::Cafe {
+        return;
     }
-    let raw = fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
-    let accessor = DarcAccessor::read(&raw).map_err(|e| format!("{}: {e}", source.display()))?;
-    Ok(Resources::new(accessor))
+    for (index, node) in layout.resource().panes().enumerate() {
+        if let Some(child) = layout.part(index) {
+            missing_parts(child, missing);
+        } else if let Ok(Some(part)) = node.pane.cafe_part()
+            && !part.layout.is_empty()
+        {
+            missing.insert(part.layout);
+        }
+    }
 }
 
 /// Moves every animation of `layout` to `frame` and applies the poses in order.

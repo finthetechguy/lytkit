@@ -686,6 +686,7 @@ impl MaterialDoc {
             blend: self.blend.map(BlendModeDoc::to_mode),
             blend_alpha: self.blend_alpha.map(BlendModeDoc::to_mode),
             texture_only: self.texture_only,
+            cafe: None,
             high_flags: self.high_flags,
         })
     }
@@ -1064,6 +1065,7 @@ fn rebuild_panes(docs: &[PaneDoc], maps: &IndexMaps) -> Result<PaneNode, Error> 
                 extra: pic.extra.clone(),
             }),
             PaneKindDoc::Text(t) => PaneKind::Text(TextBox {
+                cafe: None,
                 buffer_size: t.buffer_size,
                 material: IndexMaps::resolve(&maps.materials, &t.material, "material")?,
                 font: IndexMaps::resolve(&maps.fonts, &t.font, "font")?,
@@ -1108,6 +1110,7 @@ fn rebuild_panes(docs: &[PaneDoc], maps: &IndexMaps) -> Result<PaneNode, Error> 
             }),
         };
         let pane = Pane {
+            cafe_data: [0; 8],
             flags: d.flags,
             origin: d.origin,
             alpha: d.alpha,

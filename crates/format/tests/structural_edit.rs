@@ -6,6 +6,7 @@ use lytkit_format::{Endian, FileHeader, FixedName, Rgba, TexCoords, Vec2, Vec3};
 
 fn make_pane(name: &str, kind: PaneKind) -> Pane {
     Pane {
+        cafe_data: [0; 8],
         flags: 1,
         origin: 4,
         alpha: 255,
@@ -40,6 +41,7 @@ fn make_material(name: &str, texture: u16) -> Material {
         blend: None,
         blend_alpha: None,
         texture_only: false,
+        cafe: None,
         high_flags: 0,
     }
 }
@@ -65,6 +67,7 @@ fn make_picture(name: &str, material: u16) -> PaneNode {
 
 fn make_text(name: &str, material: u16, font: u16) -> PaneNode {
     let mut tb = TextBox {
+        cafe: None,
         buffer_size: 4,
         material,
         font,

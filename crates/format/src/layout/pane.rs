@@ -38,6 +38,8 @@ pub fn is_pane(magic: &[u8; 4]) -> bool {
 /// A pane: the shared header and the data of its kind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pane {
+    /// Wii U pane user bytes.
+    pub cafe_data: [u8; 8],
     /// Bit 0 visible, bit 1 children take this pane's alpha, bit 2 adjusts to the screen.
     pub flags: u8,
     /// Which point of the pane sits at its position: x is `origin % 3`, y is `origin / 3`.
@@ -131,6 +133,8 @@ impl Picture {
 /// Data of a text box.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextBox {
+    /// Wii U text settings.
+    pub cafe: Option<CafeText>,
     /// Size in bytes of the text buffer the box gets at run time.
     pub buffer_size: u16,
     /// Index of the material.
@@ -159,6 +163,18 @@ pub struct TextBox {
     pub text: Vec<u16>,
 }
 
+/// Wii U text box extension.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CafeText {
+    /// Italic ratio.
+    pub italic: f32,
+    /// Whether an identifier follows the text.
+    pub has_id: bool,
+    /// Shadow parameters and version-specific fields.
+    pub settings: Vec<u8>,
+    /// Optional text identifier and padding.
+    pub suffix: Vec<u8>,
+}
 const TEXT_FIXED_SIZE: usize = 0x6c;
 
 impl TextBox {
@@ -428,6 +444,7 @@ impl Pane {
         let alpha = r.u8()?;
         let mag_flags = r.u8()?;
         let name = FixedName::read(r)?;
+        let cafe_data = if r.cafe.is_some() { r.array()? } else { [0; 8] };
         let translate = Vec3::read(r)?;
         let rotate = Vec3::read(r)?;
         let scale = Vec2::read(r)?;
@@ -448,6 +465,7 @@ impl Pane {
             _ => return Err(r.invalid_at(0, "not a pane section")),
         };
         Ok(Pane {
+            cafe_data,
             flags,
             origin,
             alpha,
@@ -469,6 +487,9 @@ impl Pane {
         w.u8(self.alpha);
         w.u8(self.mag_flags);
         self.name.write(w);
+        if w.cafe.is_some() {
+            w.bytes(&self.cafe_data);
+        }
         self.translate.write(w);
         self.rotate.write(w);
         self.scale.write(w);
@@ -528,6 +549,7 @@ fn read_text(r: &mut Reader<'_>) -> Result<TextBox> {
     let alignment = r.u8()?;
     let flags = r.u8()?;
     let reserved = r.u8()?;
+    let italic = if r.cafe.is_some() { r.f32()? } else { 0.0 };
     let string_at = r.pos();
     let string_offset = r.u32_usize()?;
     let top_color = Rgba::read(r)?;
@@ -549,7 +571,33 @@ fn read_text(r: &mut Reader<'_>) -> Result<TextBox> {
             text.push(s.u16()?);
         }
     }
+    let cafe = if r.cafe.is_some() {
+        let at = string_offset
+            .checked_sub(8)
+            .ok_or_else(|| r.invalid_at(string_at, "invalid text offset"))?;
+        let len = at
+            .checked_sub(r.pos())
+            .ok_or_else(|| r.invalid_at(string_at, "invalid text offset"))?;
+        let has_id = r.u32()? != 0;
+        let settings = r
+            .bytes(
+                len.checked_sub(4)
+                    .ok_or_else(|| r.invalid_at(string_at, "missing text settings"))?,
+            )?
+            .to_vec();
+        r.skip(string_size)?;
+        r.skip(string_size % 4)?;
+        Some(CafeText {
+            has_id,
+            italic,
+            settings,
+            suffix: r.rest().to_vec(),
+        })
+    } else {
+        None
+    };
     Ok(TextBox {
+        cafe,
         buffer_size,
         material,
         font,
@@ -577,16 +625,36 @@ fn write_text(w: &mut Writer, t: &TextBox, start: usize) -> Result<()> {
     w.u8(t.alignment);
     w.u8(t.flags);
     w.u8(t.reserved);
+    if w.cafe.is_some() != t.cafe.is_some() {
+        return Err(Error::invalid("text settings do not match layout", start));
+    }
+    if let Some(c) = &t.cafe {
+        w.f32(c.italic);
+    }
     let offset = w.reserve_u32();
     t.top_color.write(w);
     t.bottom_color.write(w);
     t.font_size.write(w);
     w.f32(t.char_space);
     w.f32(t.line_space);
-    debug_assert_eq!(w.pos() - start, TEXT_FIXED_SIZE);
+    if let Some(c) = &t.cafe {
+        let id = if c.has_id {
+            w.pos() - start + 8 + 4 + c.settings.len() + usize::from(size).next_multiple_of(4)
+        } else {
+            0
+        };
+        w.u32_usize(id)?;
+        w.bytes(&c.settings);
+    } else {
+        debug_assert_eq!(w.pos() - start, TEXT_FIXED_SIZE);
+    }
     w.patch_usize(offset, w.pos() - start + SECTION_HEADER_SIZE)?;
     for &u in &t.text {
         w.u16(u);
+    }
+    if let Some(c) = &t.cafe {
+        w.align(4);
+        w.bytes(&c.suffix);
     }
     w.align(4);
     Ok(())
@@ -748,13 +816,8 @@ impl PaneNode {
     }
 }
 
-fn read_node(sections: &[SectionRef<'_>], pos: &mut usize, depth: usize) -> Result<PaneNode> {
-    let section = sections
-        .get(*pos)
-        .ok_or_else(|| Error::invalid("pane section is missing", 0))?;
-    if depth > MAX_DEPTH {
-        return Err(Error::invalid("pane tree is too deep", section.offset()));
-    }
+fn read_single(sections: &[SectionRef<'_>], pos: &mut usize) -> Result<PaneNode> {
+    let section = &sections[*pos];
     let index = *pos;
     let pane = Pane::read(section.magic, &mut section.reader()).context(("section", index))?;
     *pos += 1;
@@ -763,6 +826,16 @@ fn read_node(sections: &[SectionRef<'_>], pos: &mut usize, depth: usize) -> Resu
         node.user_data = Some(UserData::read(&mut s.reader()).context(("section", *pos))?);
         *pos += 1;
     }
+    Ok(node)
+}
+fn read_node(sections: &[SectionRef<'_>], pos: &mut usize, depth: usize) -> Result<PaneNode> {
+    let section = sections
+        .get(*pos)
+        .ok_or_else(|| Error::invalid("pane section is missing", 0))?;
+    if depth > MAX_DEPTH {
+        return Err(Error::invalid("pane tree is too deep", section.offset()));
+    }
+    let mut node = read_single(sections, pos)?;
     if sections
         .get(*pos)
         .is_some_and(|s| s.magic == CHILDREN_START)
@@ -798,6 +871,7 @@ mod tests {
 
     fn pane(name: &str, kind: PaneKind) -> Pane {
         Pane {
+            cafe_data: [0; 8],
             flags: 1,
             origin: 4,
             alpha: 255,
@@ -822,6 +896,7 @@ mod tests {
 
     fn sample() -> PaneNode {
         let mut text = TextBox {
+            cafe: None,
             buffer_size: 4,
             material: 1,
             font: 0,

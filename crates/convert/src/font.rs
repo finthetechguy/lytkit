@@ -1,4 +1,4 @@
-//! Export CFNT bitmap font sheets to PNG and a character list.
+//! Export CFNT and FFNT bitmap font sheets to PNG and a character list.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -41,7 +41,6 @@ pub fn font_to_pngs(font: &Font) -> Result<FontExport, Error> {
     let glyphs = font
         .glyphs()
         .ok_or_else(|| Error::InvalidFont("missing TGLP block".into()))?;
-    let format = gpu_format(glyphs.sheet_format);
     let width = usize::from(glyphs.sheet_width);
     let height = usize::from(glyphs.sheet_height);
     let sheet_size = glyphs.sheet_size as usize;
@@ -59,7 +58,11 @@ pub fn font_to_pngs(font: &Font) -> Result<FontExport, Error> {
             need: end,
             have: glyphs.data.len(),
         })?;
-        let image = decode(data, width, height, format)?;
+        let image = if glyphs.cafe_alignment.is_some() {
+            lytkit_texture::gx2::decode_sheet(data, glyphs, i)?
+        } else {
+            decode(data, width, height, gpu_format(glyphs.sheet_format))?
+        };
         sheets.push(encode_png(&image)?);
     }
 

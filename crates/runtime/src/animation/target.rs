@@ -49,11 +49,19 @@ pub fn material_color_byte(v: f32) -> u8 {
     (v + 0.5).clamp(0.0, 255.0) as u8
 }
 
+// Cafe uses the FL prefix for the same track targets.
+fn track_kind(mut magic: [u8; 4]) -> [u8; 4] {
+    if magic.starts_with(b"FL") {
+        magic[0] = b'C';
+    }
+    magic
+}
+
 /// Writes an entry's values at `frame` into a pane.
 pub fn apply_pane(pane: &mut Pane, entry: &AnimEntry, frame: f32) {
     for tag in &entry.tags {
         for track in &tag.tracks {
-            apply_pane_track(pane, tag.magic, track, frame);
+            apply_pane_track(pane, track_kind(tag.magic), track, frame);
         }
     }
 }
@@ -107,7 +115,7 @@ pub fn apply_material(
 ) {
     for tag in &entry.tags {
         for track in &tag.tracks {
-            apply_material_track(material, tag.magic, track, frame, textures);
+            apply_material_track(material, track_kind(tag.magic), track, frame, textures);
         }
     }
 }
@@ -227,6 +235,19 @@ mod tests {
         assert_eq!(material_color_byte(300.0), 255);
         assert_eq!(material_color_byte(-1.0), 0);
         assert_eq!(material_color_byte(9.49), 9);
+    }
+
+    #[test]
+    fn cafe_translation() {
+        let mut lyt = layout();
+        let e = entry(
+            "P_Picture",
+            AnimTarget::Pane,
+            vec![(*b"FLPA", vec![(0, 0, flat(42.0))])],
+        );
+        let pane = &mut lyt.panes_mut()[1];
+        apply_pane(pane, &e, 0.0);
+        assert_eq!(pane.translate.x, 42.0);
     }
 
     #[test]

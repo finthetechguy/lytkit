@@ -1,5 +1,7 @@
 //! Layout files (`CLYT`): screen settings, textures, fonts, materials, the pane tree and groups.
 
+mod cafe;
+pub use cafe::{Control, Override, Part};
 mod edit;
 mod group;
 mod info;
@@ -11,13 +13,13 @@ mod user_data;
 pub use group::{GROUP, GROUP_CHILDREN_END, GROUP_CHILDREN_START, Group, GroupNode};
 pub use info::LayoutInfo;
 pub use material::{
-    AlphaCompare, BlendMode, Filter, Material, Materials, TevCombiner, TevStage, TexCoordGen,
-    TexMap, TexSrt, Wrap,
+    AlphaCompare, BlendMode, CafeMaterial, Filter, Material, Materials, TevCombiner, TevStage,
+    TexCoordGen, TexMap, TexSrt, Wrap,
 };
 pub use names::NameList;
 pub use pane::{
-    CHILDREN_END, CHILDREN_START, MAX_DEPTH, PANE_HEADER_SIZE, Pane, PaneKind, PaneNode, Picture,
-    TextBox, Window, WindowContent, WindowFrame, is_pane,
+    CHILDREN_END, CHILDREN_START, CafeText, MAX_DEPTH, PANE_HEADER_SIZE, Pane, PaneKind, PaneNode,
+    Picture, TextBox, Window, WindowContent, WindowFrame, is_pane,
 };
 pub use user_data::{UserData, UserDataEntry, UserDataValue};
 
@@ -31,8 +33,7 @@ use crate::section::{RawSection, SectionFile, SectionWriter, read_sections};
 /// A layout file.
 ///
 /// The sections are kept in file order as typed blocks, so writing a layout that was read gives the same
-/// bytes. Sections with no typed model are kept raw. Only 3DS layouts are typed for now; other flavors keep
-/// every section raw.
+/// bytes. Sections with no typed model are kept raw.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     /// The file header.
@@ -72,7 +73,8 @@ impl Layout {
             FileKind::Layout.magic(Flavor::Cafe)
         };
         let (header, sections) = read_sections(data, magic)?;
-        let typed = magic == FileKind::Layout.magic(Flavor::Ctr);
+        let typed =
+            magic == FileKind::Layout.magic(Flavor::Ctr) || header.endian == crate::Endian::Big;
         let mut blocks = Vec::new();
         let mut pos = 0;
         while pos < sections.len() {

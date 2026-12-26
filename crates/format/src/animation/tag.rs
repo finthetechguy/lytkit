@@ -32,12 +32,18 @@ pub struct AnimTag {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnimGroupRef {
     /// Name of the group.
-    pub name: FixedName<0x10>,
+    pub name: FixedName<32>,
     /// Bytes after the name, normally zero.
     pub reserved: [u8; 4],
 }
 
-const GROUP_REF_SIZE: usize = 0x14;
+pub(crate) fn group_width(version: Option<u32>) -> usize {
+    match version {
+        None => 16,
+        Some(v) if v < 0x0400_0000 => 24,
+        _ => 32,
+    }
+}
 
 impl AnimTag {
     /// The section magic.
@@ -72,11 +78,11 @@ impl AnimTag {
             groups_offset,
             "group offset is inside the section header",
         )?)?;
-        let group_count = g.check_count(group_count, GROUP_REF_SIZE)?;
+        let group_count = g.check_count(group_count, group_width(r.cafe) + 4)?;
         let mut groups = Vec::with_capacity(group_count);
         for _ in 0..group_count {
             groups.push(AnimGroupRef {
-                name: FixedName::read(&mut g)?,
+                name: FixedName::read_width(&mut g, group_width(r.cafe))?,
                 reserved: g.array()?,
             });
         }
@@ -110,7 +116,7 @@ impl AnimTag {
         w.align(4);
         w.patch_usize(groups, rel(w))?;
         for g in &self.groups {
-            g.name.write(w);
+            g.name.write_width(w, group_width(w.cafe))?;
             w.bytes(&g.reserved);
         }
         Ok(())
