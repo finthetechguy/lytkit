@@ -44,41 +44,58 @@ pub(crate) fn panes(ui: &mut egui::Ui, document: &mut Document) {
         None => return,
     };
     if let Some(root) = layout.root_pane() {
-        pane(ui, root, &mut document.pane, &mut 0);
+        pane(ui, root, document, 0);
     }
+    document.reveal = false;
 }
 
-fn pane(ui: &mut egui::Ui, node: &PaneNode, selected: &mut Option<String>, index: &mut usize) {
-    let id = ui.make_persistent_id(("pane", *index));
-    *index += 1;
-    let name = node.pane.name.to_string();
-    let mut row = |ui: &mut egui::Ui| {
-        let shown = selected.as_deref() == Some(name.as_str());
-        let text = egui::RichText::new(&name);
-        let text = if node.pane.visible() {
-            text
-        } else {
-            text.weak()
-        };
-        let label = ui.selectable_label(shown, text);
-        if label.on_hover_text(kind_name(&node.pane.kind)).clicked() {
-            *selected = Some(name.clone());
-        }
-    };
+fn pane(ui: &mut egui::Ui, node: &PaneNode, document: &mut Document, same: usize) {
+    let id = ui.make_persistent_id((node.pane.name.to_string(), same));
     if node.children.is_empty() {
         ui.horizontal(|ui| {
             ui.add_space(ui.spacing().indent);
-            row(ui);
+            row(ui, node, document);
         });
         return;
     }
-    CollapsingState::load_with_default_open(ui.ctx(), id, true)
-        .show_header(ui, row)
+    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, true);
+    if document.reveal
+        && let Some(selected) = &document.pane
+        && node.children.iter().any(|child| contains(child, selected))
+    {
+        state.set_open(true);
+    }
+    state
+        .show_header(ui, |ui| row(ui, node, document))
         .body(|ui| {
-            for child in &node.children {
-                pane(ui, child, selected, index);
+            for (i, child) in node.children.iter().enumerate() {
+                let before = node.children[..i].iter();
+                let same = before.filter(|c| c.pane.name == child.pane.name).count();
+                pane(ui, child, document, same);
             }
         });
+}
+
+fn row(ui: &mut egui::Ui, node: &PaneNode, document: &mut Document) {
+    let name = node.pane.name.to_string();
+    let selected = document.pane.as_ref() == Some(&name);
+    let text = egui::RichText::new(&name);
+    let text = if node.pane.visible() {
+        text
+    } else {
+        text.weak()
+    };
+    let label = ui.selectable_label(selected, text);
+    if selected && document.reveal {
+        label.scroll_to_me(None);
+    }
+    if label.on_hover_text(kind_name(&node.pane.kind)).clicked() {
+        document.pane = Some(name);
+    }
+}
+
+fn contains(node: &PaneNode, name: &str) -> bool {
+    node.pane.name == name || node.children.iter().any(|child| contains(child, name))
 }
 
 pub(crate) fn kind_name(kind: &PaneKind) -> &'static str {

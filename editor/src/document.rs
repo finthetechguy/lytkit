@@ -23,6 +23,8 @@ pub struct Document {
     pub pane: Option<String>,
     /// The screen to draw on.
     pub screen: Screen,
+    /// True until the tree has scrolled to the selected pane.
+    pub(crate) reveal: bool,
 }
 
 impl Document {
@@ -35,6 +37,7 @@ impl Document {
             layout: None,
             pane: None,
             screen: Screen::Top,
+            reveal: false,
         };
         if let Some(layout) = document.files(FileKind::Layout).into_iter().next() {
             document.show_layout(layout);
@@ -58,6 +61,12 @@ impl Document {
         }
         self.layout = Some(path);
         self.pane = None;
+    }
+
+    /// Selects a pane, and shows it in the tree.
+    pub fn select(&mut self, pane: Option<String>) {
+        self.reveal = pane.is_some();
+        self.pane = pane;
     }
 
     /// The layout that is shown, or why it cannot be read.

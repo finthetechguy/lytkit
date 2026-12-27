@@ -31,7 +31,7 @@ impl Editor {
             received,
             document: None,
             opened: 0,
-            canvas: Canvas::default(),
+            canvas: Canvas::new(context),
             error: None,
         }
     }
@@ -49,6 +49,16 @@ impl Editor {
     /// The last picture of the layout.
     pub fn frame(&self) -> Option<&Frame> {
         self.canvas.frame()
+    }
+
+    /// True if a newer picture of the layout is on its way.
+    pub fn is_drawing(&self) -> bool {
+        self.canvas.is_drawing()
+    }
+
+    /// The place in the window of a pixel of the picture.
+    pub fn window_position(&self, pixel: [f32; 2]) -> Option<egui::Pos2> {
+        self.canvas.window_position(pixel)
     }
 
     /// The message that is shown.

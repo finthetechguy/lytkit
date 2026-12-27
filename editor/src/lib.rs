@@ -8,6 +8,7 @@ mod canvas;
 mod document;
 pub mod host;
 mod tree;
+mod worker;
 
 pub use app::Editor;
 pub use document::Document;
