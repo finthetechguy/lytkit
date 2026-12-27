@@ -76,9 +76,18 @@ fn shape(width: usize, height: usize, s: Gx2Surface) -> Result<Shape, Error> {
 }
 
 /// The surface layout for a new image, keeping the swizzle and thin tile mode of `original`.
-pub fn surface(format: u8, original: Option<Gx2Surface>) -> Result<Gx2Surface, Error> {
+///
+/// Images under 32 pixels wide and 16 pixels high always get thin tiles.
+pub fn surface(
+    width: u16,
+    height: u16,
+    format: u8,
+    original: Option<Gx2Surface>,
+) -> Result<Gx2Surface, Error> {
     let bytes = unit_bytes(format)?;
-    let thin = original.is_some_and(|s| s.tile_mode == 2);
+    // GX2 can read these sizes as thin tiles even when the footer names another mode.
+    let small = width < 32 && height < 16;
+    let thin = small || original.is_some_and(|s| s.tile_mode == 2);
     Ok(Gx2Surface {
         alignment: if thin {
             256
@@ -347,7 +356,7 @@ mod tests {
         for format in [0, 1, 2, 3, 4, 5, 7, 8, 9, 20, 24, 25] {
             for original in [None, Some(surface(format, 2)), Some(surface(format, 4))] {
                 let (w, h) = (45, 13);
-                let s = super::surface(format, original).unwrap();
+                let s = super::surface(w, h, format, original).unwrap();
                 let need = shape(45, 13, s).unwrap().len;
                 let data: Vec<u8> = (0..need).map(|i| (i * 37 + i / 7) as u8).collect();
                 let image = decode(&data, w, h, s).unwrap();
@@ -381,7 +390,7 @@ mod tests {
             if !has_alpha {
                 source.pixels.chunks_mut(4).for_each(|p| p[3] = 255);
             }
-            let s = super::surface(format, None).unwrap();
+            let s = super::surface(70, 66, format, None).unwrap();
             let back = decode(&encode(&source, s).unwrap(), 70, 66, s).unwrap();
             for (a, b) in source.pixels.chunks(4).zip(back.pixels.chunks(4)) {
                 assert!(
@@ -398,13 +407,19 @@ mod tests {
     #[test]
     fn surfaces_keep_the_thin_mode() {
         let thin = Some(surface(9, 2));
-        let kept = super::surface(9, thin).unwrap();
+        let kept = super::surface(64, 64, 9, thin).unwrap();
         assert_eq!((kept.tile_mode, kept.alignment), (2, 256));
-        let new = super::surface(9, None).unwrap();
+        let new = super::surface(64, 64, 9, None).unwrap();
         assert_eq!((new.tile_mode, new.alignment), (4, 2048));
-        let block = super::surface(14, None).unwrap();
+        let block = super::surface(64, 64, 14, None).unwrap();
         assert_eq!((block.tile_mode, block.alignment), (4, 8192));
-        assert!(super::surface(6, None).is_err());
+        assert!(super::surface(8, 8, 6, None).is_err());
+        let large = Some(surface(17, 4));
+        for (w, h, mode) in [(31, 15, 2), (4, 4, 2), (32, 4, 4), (4, 16, 4)] {
+            for original in [None, large] {
+                assert_eq!(super::surface(w, h, 17, original).unwrap().tile_mode, mode);
+            }
+        }
     }
     #[test]
     fn cropped_bc5() {
