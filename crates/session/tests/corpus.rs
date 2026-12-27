@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use lytkit_format::Vec2;
 use lytkit_render::{Scene, Target};
@@ -126,4 +128,111 @@ fn previews_equal_direct_renders() {
     }
     println!("{drawn} layouts drawn");
     assert!(drawn > 0);
+}
+
+/// What the threads of [`every_layout_previews_moves_and_saves`] found.
+#[derive(Default)]
+struct Seen {
+    layouts: HashSet<Arc<[u8]>>,
+    moved: usize,
+    slowest: (Duration, String),
+}
+
+#[test]
+fn every_layout_previews_moves_and_saves() {
+    let dir = require_corpus!();
+    let files = files_with_ext(&dir, &["arc", "bin", "sarc", "szs", "lyarc"]);
+    let (next, seen) = (AtomicUsize::new(0), Mutex::new(Seen::default()));
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let mut preview = Preview::new();
+                while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let data = fs::read(file).unwrap();
+                    let name = file.display().to_string();
+                    preview_move_and_save(&mut preview, &name, &data, &seen);
+                }
+            });
+        }
+    });
+    let seen = seen.into_inner().unwrap();
+    let (time, slowest) = seen.slowest;
+    println!(
+        "{} layouts drawn, {} with a moved pane, slowest {time:?}: {slowest}",
+        seen.layouts.len(),
+        seen.moved
+    );
+    assert!(seen.moved > 0);
+}
+
+fn preview_move_and_save(preview: &mut Preview, name: &str, data: &[u8], seen: &Mutex<Seen>) {
+    let Ok(mut session) = Session::open(data) else {
+        return;
+    };
+    let mut moved = Vec::new();
+    for (path, _) in session.files() {
+        let new = FileKind::of(&path) == FileKind::Layout
+            && (seen.lock().unwrap().layouts).insert(session.bytes(&path).unwrap());
+        if !new {
+            continue;
+        }
+        let place = format!("{name} {path}");
+        let layout = session.layout(&path).unwrap();
+        let screen = Screen::of(&layout);
+        let request = |s: &Session| {
+            let request = s.request(&path, View::new(screen), &Arc::default());
+            request.unwrap()
+        };
+        let start = Instant::now();
+        let frame = preview.draw(&request(&session));
+        let time = start.elapsed();
+        let (width, height) = screen.size();
+        assert_eq!(frame.pixels.len(), width * height * 4, "{place}");
+        {
+            let mut seen = seen.lock().unwrap();
+            if time > seen.slowest.0 {
+                seen.slowest = (time, place.clone());
+            }
+        }
+        assert!(preview.place(&request(&session)) == frame.panes, "{place}");
+
+        // A pane right below the root moves by as much as its position changes.
+        let Some(pane) = layout.panes().nth(1).map(|n| n.pane.name.to_string()) else {
+            continue;
+        };
+        let changed = session.edit(&path, "Move pane", |layout| {
+            let node = layout.pane_mut(&pane).unwrap();
+            node.pane.translate.x += 16.0;
+            Ok(())
+        });
+        changed.unwrap_or_else(|error| panic!("{place}: {error}"));
+        let panes = preview.place(&request(&session));
+        assert!(panes != frame.panes, "{place} {pane}");
+        moved.push((path, session.state(), frame.panes));
+    }
+    if moved.is_empty() {
+        return;
+    }
+    seen.lock().unwrap().moved += moved.len();
+
+    let saved = Session::open(&session.write().unwrap()).unwrap();
+    for (path, _) in session.files() {
+        let same = saved.bytes(&path).unwrap() == session.bytes(&path).unwrap();
+        assert!(same, "{name} {path}");
+    }
+    let sizes = session.changes().unwrap();
+    assert!(
+        sizes.iter().all(|f| f.old == Some(f.new)),
+        "{name}: {sizes:?}"
+    );
+    while let Some((path, state, panes)) = moved.pop() {
+        assert_eq!(session.state(), state, "{name} {path}");
+        session.undo();
+        let view = View::new(Screen::of(&session.layout(&path).unwrap()));
+        let request = session.request(&path, view, &Arc::default()).unwrap();
+        assert!(preview.place(&request) == panes, "{name} {path}");
+    }
+    assert!(!session.is_changed(), "{name}");
+    assert!(session.write().unwrap() == data, "{name}");
 }
