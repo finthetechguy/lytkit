@@ -12,12 +12,24 @@ use lytkit_editor::{Editor, sample};
 use lytkit_format::layout::PaneKind;
 use lytkit_session::{NewPane, Session};
 use lytkit_testkit::fixtures::visible_archive;
+use lytkit_testkit::{corpus_dir, files_with_ext};
 
 fn hash(harness: &Harness<'_, Editor>) -> String {
     let pixels = &harness.state().frame().unwrap().pixels;
     let blank = pixels.chunks(4).all(|pixel| pixel == &pixels[..4]);
     assert!(!blank, "a blank picture proves nothing");
     harness.state().picture_hash().unwrap()
+}
+
+/// Some archives of the corpus, or none if there is no corpus.
+fn real_archives() -> Vec<Vec<u8>> {
+    let Some(dir) = corpus_dir() else {
+        return Vec::new();
+    };
+    let files = files_with_ext(&dir, &["arc", "bin", "szs"]);
+    let files = files.iter().step_by(400);
+    let files = files.map(|file| std::fs::read(file).unwrap());
+    files.filter(|data| Session::open(data).is_ok()).collect()
 }
 
 /// The Wii U fixture with a pane that can be seen.
@@ -53,12 +65,22 @@ fn the_page_shows_the_same_pictures() {
     let browser = std::env::var_os("LYTKIT_BROWSER").unwrap_or("chromium".into());
     let folder = Folder::new("web");
     let mut archives = Vec::new();
-    // The second name also shows if the browser has the letters.
-    let files = [("visible.arc", visible_archive()), ("日本語.szs", wii_u())];
-    for (name, data) in files {
+    let mut add = |name: &str, data: Vec<u8>, hash: String| {
         folder.file(name, &data);
-        let hash = hash(&open("archive", data));
         archives.push(format!(r#"{{"name": "{name}", "hash": "{hash}"}}"#));
+    };
+    // The second name also shows if the browser has the letters.
+    for (name, data) in [("visible.arc", visible_archive()), ("日本語.szs", wii_u())] {
+        let hash = hash(&open("archive", data.clone()));
+        add(name, data, hash);
+    }
+    for (i, data) in real_archives().into_iter().enumerate() {
+        let harness = open_real(data.clone());
+        // A real layout may be empty until an animation is chosen.
+        let Some(hash) = harness.state().picture_hash() else {
+            continue;
+        };
+        add(&format!("real-{i}.arc"), data, hash);
     }
 
     let host = FakeHost {

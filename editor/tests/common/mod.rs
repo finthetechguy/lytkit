@@ -114,6 +114,18 @@ pub(crate) fn start_sized(host: FakeHost, size: egui::Vec2) -> Harness<'static, 
     harness
 }
 
+/// Opens an archive whose names can have letters that the test has no font for.
+pub(crate) fn open_real(data: Vec<u8>) -> Harness<'static, Editor> {
+    let mut harness = start_with(FakeHost {
+        open: vec![opened("real.arc", data)],
+        ..FakeHost::default()
+    });
+    let policy = egui::MissingGlyphPolicy::Tofu;
+    harness.ctx.set_missing_glyph_policy(policy);
+    click(&mut harness, "Open archive");
+    harness
+}
+
 /// Runs the editor until the picture is ready and nothing moves.
 pub(crate) fn run(harness: &mut Harness<'_, Editor>) {
     let start = Instant::now();

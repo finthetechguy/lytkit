@@ -5,7 +5,6 @@ mod common;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::*;
-use eframe::egui::MissingGlyphPolicy;
 use lytkit_session::{FileKind, Session};
 use lytkit_testkit::{files_with_ext, require_corpus};
 
@@ -38,14 +37,7 @@ fn real_archives_open_edit_and_undo() {
 }
 
 fn use_archive(name: &str, data: Vec<u8>) {
-    let mut harness = start_with(FakeHost {
-        open: vec![opened("real.arc", data.clone())],
-        ..FakeHost::default()
-    });
-    // The test has no fonts of the system for names in Japanese.
-    let policy = MissingGlyphPolicy::Tofu;
-    harness.ctx.set_missing_glyph_policy(policy);
-    click(&mut harness, "Open archive");
+    let mut harness = open_real(data.clone());
     assert_eq!(harness.state().error(), None, "{name}");
 
     let files = harness.state().document().unwrap().session.files();
