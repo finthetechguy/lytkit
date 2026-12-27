@@ -103,6 +103,10 @@ impl OwnedPart {
                     *target = Some(at);
                 }
             }
+            // Some files point missing data at the common properties.
+            if targets[1] == targets[2] {
+                targets[1] = None;
+            }
             records.push((name, flags, targets));
         }
         starts.sort_unstable();
@@ -397,6 +401,24 @@ mod tests {
                 let _ = OwnedPart::read(&body[..len], version);
             }
         }
+    }
+
+    #[test]
+    fn shared_offset_means_no_user_data() {
+        let part = part(None);
+        let mut body = part.write(0x0202_0000).unwrap();
+        // Copies the common offset of the first record over its data offset.
+        body.copy_within(48..52, 44);
+        let read = OwnedPart::read(&body, 0x0202_0000).unwrap();
+        assert_eq!(read, part);
+        let pane = Pane {
+            kind: PaneKind::Part { body },
+            ..part.overrides[1].pane.clone().unwrap()
+        };
+        let read = pane.cafe_part().unwrap().unwrap();
+        assert!(read.overrides[0].data.is_none());
+        assert!(read.overrides[0].common.is_some());
+        assert!(read.overrides[1].data.is_some());
     }
 
     #[test]
