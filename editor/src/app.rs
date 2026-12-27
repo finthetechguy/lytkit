@@ -253,6 +253,8 @@ impl Editor {
                     return;
                 };
                 self.properties.finish(document);
+                self.canvas.let_go();
+                document.session.end_gesture();
                 if action == Action::Undo {
                     document.session.undo();
                 } else {
@@ -448,7 +450,9 @@ impl Editor {
                     .auto_shrink([false, false])
                     .show(ui, |ui| failed = self.properties.show(ui, document).err());
             });
-        egui::CentralPanel::default().show(ui, |ui| self.canvas.show(ui, self.opened, document));
+        let canvas = egui::CentralPanel::default()
+            .show(ui, |ui| self.canvas.show(ui, self.opened, document));
+        failed = failed.or(canvas.inner.err());
         if let Some(error) = failed {
             self.fail(error);
         }

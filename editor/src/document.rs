@@ -87,12 +87,18 @@ impl Document {
         self.pane = pane;
     }
 
+    /// The selected pane as it is now.
+    pub fn selected(&self) -> Option<Pane> {
+        let layout = self.current()?.ok()?;
+        Some(layout.pane(self.pane.as_ref()?)?.pane.clone())
+    }
+
     /// Replaces the pane of the same name in the layout that is shown.
-    pub fn edit_pane(&mut self, label: &str, new: Pane) -> Result<(), Error> {
+    pub fn edit_pane(&mut self, label: &str, new: Pane) -> Result<(), String> {
         let Some(path) = &self.layout else {
             return Ok(());
         };
-        self.session.edit(path, label, |layout| {
+        let edited = self.session.edit(path, label, |layout| {
             let name = new.name.to_string();
             if layout.panes().filter(|n| n.pane.name == new.name).count() > 1 {
                 let message = format!("several panes are named `{name}`");
@@ -102,7 +108,8 @@ impl Document {
                 node.pane = new;
             }
             Ok(())
-        })
+        });
+        edited.map_err(|error| error.to_string())
     }
 
     /// The layout that is shown, or why it cannot be read.

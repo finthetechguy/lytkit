@@ -8,6 +8,7 @@
 mod change;
 mod error;
 mod files;
+mod grip;
 mod history;
 mod ops;
 mod preview;
@@ -16,6 +17,7 @@ mod session;
 pub use change::Change;
 pub use error::Error;
 pub use files::Shared;
+pub use grip::Grip;
 pub use ops::NewPane;
 pub use preview::{Frame, Pose, Preview, Request, Screen, View};
 pub use session::{FileKind, Session};

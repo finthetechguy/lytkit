@@ -16,7 +16,6 @@ use lytkit_editor::host::{Host, OpenedFile, Replies, Reply, Save, read, write};
 use lytkit_session::Session;
 use lytkit_testkit::fixtures;
 
-const LAYOUT: &str = "blyt/layout.bclyt";
 const SAVE_AS: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 
 /// A folder of its own for each test, removed at the end.

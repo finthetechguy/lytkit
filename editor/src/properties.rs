@@ -52,7 +52,7 @@ impl Properties {
             document.session.begin_gesture();
             self.open = open;
         }
-        document.edit_pane(label, pane).map_err(|e| e.to_string())
+        document.edit_pane(label, pane)
     }
 }
 

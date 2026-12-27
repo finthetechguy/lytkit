@@ -11,7 +11,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use lytkit_editor::Editor;
 use lytkit_editor::host::Reply;
-use lytkit_session::{FileKind, NewPane, Preview, Screen, Session, View};
+use lytkit_session::{FileKind, Preview, Screen, Session, View};
 use lytkit_testkit::fixtures;
 
 #[test]
@@ -160,34 +160,6 @@ fn opens_a_dropped_file() {
     let (document, error) = drop(Ok(fixtures::visible_archive()));
     assert_eq!(document, Some(("dropped.arc".into(), Some(path.clone()))));
     assert_eq!(error, None);
-}
-
-const LAYOUT: &str = "blyt/layout.bclyt";
-
-/// A layout with two pictures 40 pixels apart, the first one below the null pane `N_Null_00`.
-fn pictures() -> Harness<'static, Editor> {
-    let mut session = Session::open(&fixtures::visible_archive()).unwrap();
-    session
-        .edit(LAYOUT, "Clear", |layout| {
-            let root = layout.root_pane_mut().unwrap();
-            root.children.clear();
-            root.pane.translate = Default::default();
-            root.pane.rotate = Default::default();
-            Ok(())
-        })
-        .unwrap();
-    session.add_pane(LAYOUT, "RootPane", NewPane::Null).unwrap();
-    for parent in ["N_Null_00", "RootPane"] {
-        session.add_pane(LAYOUT, parent, NewPane::Picture).unwrap();
-    }
-    session
-        .edit(LAYOUT, "Move", |layout| {
-            let pane = &mut layout.pane_mut("P_Picture_01").unwrap().pane;
-            pane.translate.x = 40.0;
-            Ok(())
-        })
-        .unwrap();
-    open("pictures.arc", session.write().unwrap())
 }
 
 fn selected(harness: &Harness<'_, Editor>) -> Option<String> {

@@ -9,6 +9,7 @@ use eframe::egui::{
 use lytkit_session::{Frame, Preview, Request, Screen, Shared, View};
 
 use crate::Document;
+use crate::drag::{self, Drag, handle_at, handles};
 use crate::worker::Worker;
 
 const ZOOM: std::ops::RangeInclusive<f32> = 0.1..=32.0;
@@ -71,6 +72,8 @@ pub(crate) struct Canvas {
     // Where the last click was in the picture, since a click there again selects the pane below.
     clicked: Option<[f32; 2]>,
     menu: Vec<String>,
+    drag: Option<Drag>,
+    nudging: bool,
 }
 
 impl Canvas {
@@ -88,12 +91,20 @@ impl Canvas {
             outlines: false,
             clicked: None,
             menu: Vec::new(),
+            drag: None,
+            nudging: false,
         }
     }
 
     /// The last picture.
     pub(crate) fn frame(&self) -> Option<&Frame> {
         self.drawn.as_ref()?.1.as_ref().ok()
+    }
+
+    /// Lets go of the pane that is dragged.
+    pub(crate) fn let_go(&mut self) {
+        self.drag = None;
+        self.nudging = false;
     }
 
     /// True if a newer picture is on its way.
@@ -106,11 +117,17 @@ impl Canvas {
         Some(self.placed?.to_window(pixel))
     }
 
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, id: u64, document: &mut Document) {
+    /// Shows the picture and applies a drag. An error tells why a pane was not changed.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: u64,
+        document: &mut Document,
+    ) -> Result<(), String> {
         let Some(layout) = document.layout.clone() else {
             (self.asked, self.drawn) = (None, None);
             ui.centered_and_justified(|ui| ui.label("This archive has no layouts."));
-            return;
+            return Ok(());
         };
         let place = Place {
             document: id,
@@ -120,7 +137,7 @@ impl Canvas {
         self.draw(ui, place, document);
         self.toolbar(ui, document);
         match &self.drawn {
-            Some((_, Ok(_))) => self.picture(ui, document),
+            Some((_, Ok(_))) => return self.picture(ui, document),
             Some((_, Err(error))) => {
                 ui.centered_and_justified(|ui| ui.label(error));
             }
@@ -128,6 +145,7 @@ impl Canvas {
                 ui.centered_and_justified(|ui| ui.label("Drawing…"));
             }
         }
+        Ok(())
     }
 
     /// Asks for a new picture if something changed, and takes a finished one.
@@ -135,6 +153,7 @@ impl Canvas {
         if self.asked.as_ref().is_none_or(|key| key.place != place) {
             self.drawn = None;
             (self.zoom, self.pan, self.clicked) = (None, Vec2::ZERO, None);
+            self.drag = None;
         }
         let key = Key {
             place,
@@ -208,9 +227,9 @@ impl Canvas {
         });
     }
 
-    fn picture(&mut self, ui: &mut egui::Ui, document: &mut Document) {
+    fn picture(&mut self, ui: &mut egui::Ui, document: &mut Document) -> Result<(), String> {
         let Some((_, Ok(frame))) = &self.drawn else {
-            return;
+            return Ok(());
         };
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         response.widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, "Canvas"));
@@ -276,6 +295,82 @@ impl Canvas {
             self.menu = names(frame.pick(placed.to_pixels(pointer)));
         }
 
+        let grips = |name: &Option<String>| -> Vec<drag::Handle> {
+            let index = |name: &String| frame.panes.iter().position(|p| p.name() == name.as_str());
+            // The root pane is as large as the screen, so a drag of it would mostly be a mistake.
+            let index = name.as_ref().and_then(index).filter(|&i| i > 0);
+            let corners = index.and_then(|i| frame.corners(i));
+            corners.map_or(Vec::new(), |c| handles(c.map(|p| placed.to_window(p))))
+        };
+        let press = ui.input(|i| i.pointer.press_origin());
+        if response.drag_started_by(PointerButton::Primary)
+            && !space
+            && let Some(press) = press
+        {
+            let pixel = placed.to_pixels(press);
+            let hits = names(frame.pick(pixel));
+            let handle = handle_at(&grips(&document.pane), press);
+            let inside = document.pane.as_ref().is_some_and(|p| hits.contains(p));
+            if handle.is_none() && !inside {
+                document.select(hits.into_iter().next());
+            }
+            let pane = document.selected().filter(|_| document.pane.is_some());
+            let edge = handle.map(|h| h.edge);
+            self.drag = pane.and_then(|pane| Drag::new(frame, pane, pixel, edge));
+            if self.drag.is_some() {
+                document.session.begin_gesture();
+            }
+        }
+        let mut result = Ok(());
+        if let Some(drag) = &self.drag {
+            let (cancel, modifiers) = ui.input(|i| (i.key_pressed(Button::Escape), i.modifiers));
+            if cancel {
+                document.session.cancel_gesture();
+                self.drag = None;
+            } else {
+                if let Some(pointer) = response.interact_pointer_pos()
+                    && let to = placed.to_pixels(pointer)
+                    && let Some(pane) = drag.pane(to, modifiers.alt, modifiers.shift)
+                    && document.selected().is_some_and(|old| old != pane)
+                {
+                    result = document.edit_pane(drag.label(), pane);
+                }
+                if result.is_err() || !response.dragged_by(PointerButton::Primary) {
+                    document.session.end_gesture();
+                    self.drag = None;
+                }
+            }
+        }
+
+        let arrows = [
+            (Button::ArrowLeft, [-1.0, 0.0]),
+            (Button::ArrowRight, [1.0, 0.0]),
+            (Button::ArrowUp, [0.0, -1.0]),
+            (Button::ArrowDown, [0.0, 1.0]),
+        ];
+        // A focused field uses the arrow keys itself.
+        if self.drag.is_none() && ui.memory(|m| m.focused().is_none()) {
+            for (key, [x, y]) in arrows {
+                let (times, fast) = ui.input(|i| (i.num_presses(key), i.modifiers.shift));
+                let far = times as f32 * if fast { 10.0 } else { 1.0 };
+                if times > 0
+                    && !grips(&document.pane).is_empty()
+                    && let Some(pane) = document.selected()
+                    && let Some(pane) = drag::nudge(frame, pane, [x * far, y * far])
+                {
+                    if !self.nudging {
+                        document.session.begin_gesture();
+                        self.nudging = true;
+                    }
+                    result = document.edit_pane("Position", pane);
+                }
+            }
+        }
+        if self.nudging && !ui.input(|i| arrows.iter().any(|(key, _)| i.key_down(*key))) {
+            document.session.end_gesture();
+            self.nudging = false;
+        }
+
         let outline = |index: usize, stroke: Stroke| {
             if let Some(corners) = frame.corners(index) {
                 let points = corners.map(|p| placed.to_window(p)).to_vec();
@@ -293,6 +388,7 @@ impl Canvas {
             }
         }
         if let Some(pointer) = hover
+            && self.drag.is_none()
             && let Some(&index) = frame.pick(placed.to_pixels(pointer)).first()
         {
             outline(index, Stroke::new(1.0, HOVERED));
@@ -301,6 +397,15 @@ impl Canvas {
             && let Some(index) = frame.panes.iter().position(|p| p.name() == pane.as_str())
         {
             outline(index, Stroke::new(2.0, SELECTED));
+        }
+        let handles = grips(&document.pane);
+        for handle in &handles {
+            let square = Rect::from_center_size(handle.at, Vec2::splat(7.0));
+            painter.rect_filled(square, 1.0, SELECTED);
+        }
+        let handle = hover.and_then(|pointer| handle_at(&handles, pointer));
+        if let Some(handle) = handle.filter(|_| self.drag.is_none()) {
+            ui.ctx().set_cursor_icon(handle.cursor);
         }
 
         response.context_menu(|ui| {
@@ -318,6 +423,7 @@ impl Canvas {
                 }
             }
         });
+        result
     }
 }
 
