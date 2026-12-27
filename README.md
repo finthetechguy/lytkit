@@ -2,10 +2,11 @@
 
 A toolkit for NintendoWare-format layout files. It can read, draw, convert and edit the `.bclyt` and `.bflyt` layouts found in 3DS and Wii U software, along with their animations, textures, fonts and archives.
 
-[Wiki](https://github.com/finthetechguy/lytkit/wiki) · [Getting started](https://github.com/finthetechguy/lytkit/wiki/Setup-Overview) · [File formats](https://github.com/finthetechguy/lytkit/wiki/Formats-Overview)
+[Editor in the browser](https://finthetechguy.github.io/lytkit/) · [Wiki](https://github.com/finthetechguy/lytkit/wiki) · [Getting started](https://github.com/finthetechguy/lytkit/wiki/Setup-Overview) · [File formats](https://github.com/finthetechguy/lytkit/wiki/Formats-Overview)
 
 ## Features
 
+- **Edit** layouts by hand in a window or in the browser, with undo and animation playback.
 - **Inspect** layouts, animations, textures, fonts and archives.
 - **Render** layouts to PNG, posed by animations if asked.
 - **Convert** supported 3DS/Wii U layouts and animations to and from TOML, 3DS/Wii U textures to and from PNG, and 3DS/Wii U font sheets to PNG.
@@ -31,6 +32,23 @@ To build from source (Rust 1.88 or newer):
 ```sh
 cargo install --git https://github.com/finthetechguy/lytkit lytkit-cli
 ```
+
+The editor needs Rust 1.95 or newer:
+
+```sh
+cargo install --git https://github.com/finthetechguy/lytkit lytkit-editor
+```
+
+## Editor
+
+Open <https://finthetechguy.github.io/lytkit/> and drop in an archive, or try the sample. Files stay in the browser and are never uploaded. The desktop version is `lytkit-editor`, which also takes an archive to open: `lytkit-editor ui_LZ.bin`.
+
+- Move and resize panes on the picture, and change position, text, fonts, colours, materials and groups.
+- Swap textures from PNG files.
+- Play animations on the layout. Animation curves cannot be edited yet.
+- Saving keeps every file that was not changed byte for byte.
+
+See the [editor page](https://github.com/finthetechguy/lytkit/wiki/Tools-Editor) of the wiki.
 
 ## Command line
 
@@ -109,6 +127,7 @@ Each sub-system has a crate.
 | [`lytkit-render`](crates/render) | Software renderer | yes |
 | [`lytkit-convert`](crates/convert) | TOML and PNG conversion | no |
 | [`lytkit-build`](crates/build) | Build, unpack and patch whole archives | no |
+| [`lytkit-session`](crates/session) | An open archive with edits, undo and previews | no |
 | [`lytkit-ffi`](crates/ffi) | C interface to the runtime and renderer | no |
 | [`lytkit-cli`](crates/cli) | The CLI `lytkit` command | no |
 

@@ -51,8 +51,16 @@ egui_kittest = { version = "0.38.1", features = ["eframe"] }
 lytkit-render = { path = "../crates/render" }
 lytkit-testkit = { path = "../crates/testkit" }
 
+[package.metadata.dist]
+dist = true
+
 [profile.release]
 debug = 0
+
+# The profile that `dist` will build with.
+[profile.dist]
+inherits = "release"
+lto = "thin"
 
 # Drawing and archives are far too slow without optimisation.
 [profile.dev.package."*"]

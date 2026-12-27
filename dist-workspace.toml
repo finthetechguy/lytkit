@@ -1,5 +1,5 @@
 [workspace]
-members = ["cargo:."]
+members = ["cargo:.", "cargo:editor"]
 
 # Config for 'dist'
 [dist]
