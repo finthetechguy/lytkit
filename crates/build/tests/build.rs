@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use lytkit_archive::{Darc, lz11};
-use lytkit_build::{Error, Form, Manifest, Options, build, unpack};
+use lytkit_build::{Edit, Error, Form, Manifest, Options, Patch, build, unpack};
 use lytkit_convert::{decode_png, encode_png};
 use lytkit_testkit::fixtures;
 
@@ -151,4 +151,29 @@ fn cafe_sources_compile() {
         lytkit_convert::bclim_to_png(new).unwrap(),
         fs::read(dir.join(png)).unwrap()
     );
+}
+
+#[test]
+fn yaz0_alignment_survives_edits() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("build/yaz0");
+    let _ = fs::remove_dir_all(&dir);
+    let mut sarc = lytkit_archive::Sarc::new(lytkit_archive::Endian::Big);
+    sarc.add("file.bin", vec![1; 1024]).unwrap();
+    let mut stored = lytkit_archive::yaz0::encode(&sarc.write().unwrap()).unwrap();
+    stored[8..12].copy_from_slice(&0x4000u32.to_be_bytes());
+
+    let manifest = unpack(&stored, &dir).unwrap();
+    let file = dir.join(manifest.entries[0].source.as_ref().unwrap());
+    fs::write(&file, [2; 900]).unwrap();
+    let built = build(&dir, Options::default()).unwrap().data;
+    assert_eq!(built[8..12], stored[8..12]);
+
+    let patch = Patch {
+        edits: vec![Edit::Replace {
+            path: "file.bin".into(),
+            file,
+        }],
+    };
+    let patched = patch.apply(&stored).unwrap().data;
+    assert_eq!(patched[8..12], stored[8..12]);
 }

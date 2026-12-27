@@ -182,7 +182,12 @@ pub(crate) fn finish(
     });
     Ok(match reused {
         Some(data) => (data.to_vec(), true),
-        None => (compression.encode(raw).map_err(fail)?, false),
+        None => (
+            compression
+                .encode_like(raw, original.unwrap_or_default())
+                .map_err(fail)?,
+            false,
+        ),
     })
 }
 
