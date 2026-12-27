@@ -20,7 +20,7 @@ A toolkit for NintendoWare-format layout files. It can read, draw, convert and e
 | Wii U | `.bflyt`, `.bflan`, `.bflim`, `.bffnt`, `.szs` … | yes | yes | yes |
 | Switch | `.bflyt`, `.bflan`, `.bntx`, `.bffnt` … | not yet | not yet | not yet |
 
-lytkit reads and writes darc and SARC archives and supports LZ10, LZ11, BLZ and Yaz0 compression. Wii U projects keep their assets in binary form. To change a BFLIM texture, replace the complete encoded file with `patch --replace`.
+lytkit reads and writes darc and SARC archives and supports LZ10, LZ11, BLZ and Yaz0 compression. Switch support is planned.
 
 ## Install
 
