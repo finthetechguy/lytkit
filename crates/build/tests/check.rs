@@ -1,7 +1,7 @@
 //! Broken names are reported.
 
-use lytkit_archive::Darc;
-use lytkit_build::check;
+use lytkit_archive::{Darc, read_files};
+use lytkit_build::{check, check_with};
 use lytkit_format::{Animation, FixedName, Layout};
 use lytkit_testkit::fixtures;
 
@@ -11,6 +11,12 @@ fn archive() -> Darc {
         .find(|(n, _)| *n == "archive_LZ.bin")
         .unwrap();
     Darc::read_container(&data).unwrap().0
+}
+
+fn cafe_archive() -> Darc {
+    let files = fixtures::all();
+    let (_, data) = files.iter().find(|(n, _)| n == "archive.sarc").unwrap();
+    read_files(data).unwrap()
 }
 
 fn messages(darc: &Darc) -> Vec<String> {
@@ -85,4 +91,55 @@ fn a_missing_group_warns() {
     let all = messages(&darc);
     let expected = format!("group `{name}`");
     assert!(all.iter().any(|m| m.contains(&expected)), "{all:?}");
+}
+
+#[test]
+fn cafe_names_are_checked() {
+    let mut darc = cafe_archive();
+    let before = messages(&darc);
+    let path = paths(&darc, ".bflyt")[0].clone();
+    let mut layout = Layout::read(&darc.file(&path).unwrap().data).unwrap();
+    layout.add_texture("no_texture^t.bflim").unwrap();
+    layout.add_font("no_font.bffnt").unwrap();
+    // This texture is in the archive.
+    let known = paths(&darc, ".bflim")[0].clone();
+    let known = known.rsplit('/').next().unwrap();
+    if !layout.textures().iter().any(|n| n == known) {
+        layout.add_texture(known).unwrap();
+    }
+    darc.replace(&path, layout.write().unwrap()).unwrap();
+
+    let path = paths(&darc, ".bflan")[0].clone();
+    let mut animation = Animation::read(&darc.file(&path).unwrap().data).unwrap();
+    let info = animation.info_mut().unwrap();
+    info.entries[0].name = FixedName::new("no_pane").unwrap();
+    info.entries[0].target = lytkit_format::animation::AnimTarget::Pane;
+    darc.replace(&path, animation.write().unwrap()).unwrap();
+
+    let all = messages(&darc);
+    for name in ["no_texture^t.bflim", "no_font.bffnt", "no_pane"] {
+        assert!(!before.iter().any(|m| m.contains(name)), "{before:?}");
+        assert!(all.iter().any(|m| m.contains(name)), "{all:?}");
+    }
+    assert!(!all.iter().any(|m| m.contains(known)), "{all:?}");
+
+    // Shared archives hold the texture and the font, but panes come from the archive itself.
+    let mut textures = Darc::new();
+    textures.add("timg/No_Texture^t.bflim", vec![0]).unwrap();
+    let mut fonts = Darc::new();
+    fonts.add("font/no_font.bffnt", vec![0]).unwrap();
+    let left = check_with(&darc, &[&textures, &fonts]);
+    let left: Vec<_> = left.iter().map(ToString::to_string).collect();
+    assert!(left.iter().any(|m| m.contains("no_pane")), "{left:?}");
+    for name in ["no_texture", "no_font"] {
+        assert!(!left.iter().any(|m| m.contains(name)), "{left:?}");
+    }
+}
+
+#[test]
+fn a_cafe_file_that_does_not_parse_warns() {
+    let mut darc = Darc::new();
+    darc.add("blyt/bad.bflyt", vec![1]).unwrap();
+    darc.add("anim/bad.bflan", vec![1]).unwrap();
+    assert_eq!(check(&darc).len(), 2);
 }

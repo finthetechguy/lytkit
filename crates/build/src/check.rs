@@ -25,6 +25,11 @@ impl fmt::Display for Warning {
 
 /// Checks texture and font names, and the groups and panes of animations, across an archive.
 pub fn check(darc: &Darc) -> Vec<Warning> {
+    check_with(darc, &[])
+}
+
+/// Checks an archive as [`check`] does, and also looks for textures and fonts in the archives `shared`.
+pub fn check_with(darc: &Darc, shared: &[&Darc]) -> Vec<Warning> {
     let mut warnings = Vec::new();
     let mut warn = |path: &str, message: String| {
         warnings.push(Warning {
@@ -33,9 +38,11 @@ pub fn check(darc: &Darc) -> Vec<Warning> {
         });
     };
     let files = darc.files();
-    let names: HashSet<String> = files
-        .iter()
-        .map(|(_, f)| f.name.to_ascii_lowercase())
+    let names: HashSet<String> = std::iter::once(&darc)
+        .chain(shared)
+        .flat_map(|d| d.files())
+        // The files of a SARC hold their whole path as the name.
+        .filter_map(|(path, _)| Some(path.rsplit('/').next()?.to_ascii_lowercase()))
         .collect();
     let found = |name: &str| names.contains(&name.to_ascii_lowercase());
 
@@ -44,7 +51,7 @@ pub fn check(darc: &Darc) -> Vec<Warning> {
     let mut animations = Vec::new();
     for (path, file) in &files {
         let lower = path.to_ascii_lowercase();
-        if lower.ends_with(".bclyt") {
+        if lower.ends_with(".bclyt") || lower.ends_with(".bflyt") {
             let layout = match Layout::read(&file.data) {
                 Ok(layout) => layout,
                 Err(e) => {
@@ -62,7 +69,7 @@ pub fn check(darc: &Darc) -> Vec<Warning> {
             }
             panes.extend(layout.panes().map(|p| p.pane.name.to_string()));
             groups.extend(layout.group_names());
-        } else if lower.ends_with(".bclan") {
+        } else if lower.ends_with(".bclan") || lower.ends_with(".bflan") {
             match Animation::read(&file.data) {
                 Ok(animation) => animations.push((path, animation)),
                 Err(e) => warn(path, e.to_string()),

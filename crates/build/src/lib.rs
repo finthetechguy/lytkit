@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 pub use archive::Archive;
-pub use check::{Warning, check};
+pub use check::{Warning, check, check_with};
 pub use manifest::{
     ArchiveInfo, ArchiveKind, ByteOrder, CompressionKind, Entry, Form, MANIFEST_NAME,
     MANIFEST_VERSION, Manifest,

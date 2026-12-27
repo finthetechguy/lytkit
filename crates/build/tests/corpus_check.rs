@@ -1,11 +1,12 @@
-//! The corpus has no broken references beyond the ones listed in `known-warnings.txt`.
+//! The corpus has no broken references beyond the ones listed in `known-warnings.txt`, and no Wii U
+//! archive lacks a texture.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 
-use lytkit_archive::Darc;
+use lytkit_archive::{Compression, Darc, read_files};
 use lytkit_build::check;
-use lytkit_testkit::{darc_archives, require_corpus};
+use lytkit_testkit::{darc_archives, files_with_ext, require_corpus};
 
 #[test]
 fn corpus_references() {
@@ -31,5 +32,53 @@ fn corpus_references() {
         "{} warnings:\n{}",
         new.len(),
         new.join("\n")
+    );
+}
+
+// Checks a SARC and every SARC inside it, and returns the number of archives.
+fn check_cafe(
+    name: &str,
+    data: &[u8],
+    seen: &mut HashSet<Vec<u8>>,
+    bad: &mut Vec<String>,
+) -> usize {
+    if !data.starts_with(b"SARC") && !data.starts_with(b"Yaz0") {
+        return 0;
+    }
+    let raw = Compression::detect(data).decode(data).unwrap();
+    if !raw.starts_with(b"SARC") || !seen.insert(raw.to_vec()) {
+        return 0;
+    }
+    let files = read_files(&raw).unwrap();
+    bad.extend(
+        check(&files)
+            .iter()
+            .filter(|w| {
+                !["font", "group", "pane"]
+                    .iter()
+                    .any(|k| w.message.starts_with(k))
+            })
+            .map(|w| format!("{name}: {w}")),
+    );
+    let inner = files.files().into_iter();
+    1 + inner
+        .map(|(path, file)| check_cafe(&format!("{name}/{path}"), &file.data, seen, bad))
+        .sum::<usize>()
+}
+
+#[test]
+fn corpus_cafe_textures() {
+    let dir = require_corpus!();
+    let (mut count, mut seen, mut bad) = (0, HashSet::new(), Vec::new());
+    for path in files_with_ext(&dir.join("wiiu"), &["arc", "sarc", "szs", "lyarc", "pack"]) {
+        let data = fs::read(&path).unwrap();
+        count += check_cafe(&path.to_string_lossy(), &data, &mut seen, &mut bad);
+    }
+    println!("{count} archives");
+    assert!(
+        bad.is_empty(),
+        "{} warnings:\n{}",
+        bad.len(),
+        bad.join("\n")
     );
 }
