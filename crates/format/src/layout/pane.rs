@@ -40,7 +40,8 @@ pub fn is_pane(magic: &[u8; 4]) -> bool {
 pub struct Pane {
     /// Bit 0 visible, bit 1 children take this pane's alpha, bit 2 adjusts to the screen.
     pub flags: u8,
-    /// Which point of the pane sits at its position: x is `origin % 3`, y is `origin / 3`.
+    /// Which point of the pane sits at its position: x is `origin % 3` and y is `origin / 3` on 3DS, and bits
+    /// 0–1 and 2–3 on Wii U, where 0 is the centre, 1 left or top, and 2 right or bottom.
     pub origin: u8,
     /// Pane alpha.
     pub alpha: u8,
@@ -174,7 +175,7 @@ pub struct TextBox {
     pub material: u16,
     /// Index of the font in the font list.
     pub font: u16,
-    /// Where the text block sits in the box: x is `position % 3`, y is `position / 3`.
+    /// Where the text block sits in the box, stored like [`Pane::origin`].
     pub position: u8,
     /// Line alignment: 0 follows the position, 1 left, 2 center, 3 right.
     pub alignment: u8,

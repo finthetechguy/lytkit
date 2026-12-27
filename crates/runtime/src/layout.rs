@@ -303,6 +303,16 @@ impl Pane {
     }
 }
 
+// Wii U files use two bits for each axis: 0 is the centre, 1 left or top, and 2 right or bottom.
+fn unpack_position(v: u8) -> u8 {
+    let axis = |v: u8| match v & 3 {
+        1 => 0,
+        2 => 2,
+        _ => 1,
+    };
+    axis(v) + 3 * axis(v >> 2)
+}
+
 /// The top left corner of a rectangle of `size` whose origin sits at `x`, `y`, in its own space with Y up.
 pub fn top_left(x: Horizontal, y: Vertical, size: Vec2) -> Vec2 {
     let left = match x {
@@ -449,14 +459,14 @@ impl Layout {
         if let Some(root) = resource.root_pane() {
             add_panes(root, None, materials.len(), &mut panes);
             if resource.flavor() == lytkit_format::Flavor::Cafe {
-                for pane in &mut panes {
-                    let axis = |v: u8| match v & 3 {
-                        1 => 0,
-                        2 => 2,
-                        _ => 1,
-                    };
+                for (pane, node) in panes.iter_mut().zip(resource.panes()) {
                     pane.parent_anchor = Some(pane.origin >> 4);
-                    pane.origin = axis(pane.origin) + 3 * axis(pane.origin >> 2);
+                    pane.origin = unpack_position(pane.origin);
+                    if let (Some(state), Some(text)) = (&mut pane.text, node.pane.as_text()) {
+                        let position = unpack_position(text.position);
+                        state.position_x = Horizontal::from_packed(position);
+                        state.position_y = Vertical::from_packed(position);
+                    }
                 }
             }
         }
@@ -979,6 +989,26 @@ mod tests {
         lyt.calculate();
         let m = lyt.root().unwrap().global_matrix();
         assert_eq!(m.transform_2d(Vec2::default()), Vec2::new(-200.0, 120.0));
+    }
+
+    #[test]
+    fn cafe_text_positions() {
+        let mut file = fixtures::cafe_layout(0x0202_0000);
+        for (y, row) in [Vertical::Center, Vertical::Top, Vertical::Bottom]
+            .into_iter()
+            .enumerate()
+        {
+            for (x, column) in [Horizontal::Center, Horizontal::Left, Horizontal::Right]
+                .into_iter()
+                .enumerate()
+            {
+                let pane = &mut file.pane_mut("T_Text").unwrap().pane;
+                pane.as_text_mut().unwrap().position = (x + 4 * y) as u8;
+                let lyt = Layout::new(Arc::new(file.clone()), "positions");
+                let text = lyt.find_text_box("T_Text").unwrap();
+                assert_eq!((text.position_x, text.position_y), (column, row));
+            }
+        }
     }
 
     #[test]

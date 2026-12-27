@@ -541,3 +541,15 @@ fn an_empty_archive_opens() {
         s.add_pane("a.bflyt", "RootPane", NewPane::Null)
     });
 }
+
+#[test]
+fn new_text_is_centered() {
+    for (mut session, path) in sessions() {
+        let name = session.add_pane(path, "RootPane", NewPane::Text).unwrap();
+        let layout = session.layout(path).unwrap();
+        let layout = lytkit_runtime::Layout::new(layout, "layout");
+        let text = layout.find_text_box(&name).unwrap();
+        assert_eq!(text.position_x, lytkit_runtime::Horizontal::Center);
+        assert_eq!(text.position_y, lytkit_runtime::Vertical::Center);
+    }
+}
