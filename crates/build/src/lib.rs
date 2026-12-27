@@ -3,6 +3,7 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+mod archive;
 mod check;
 pub mod edit;
 mod manifest;
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+pub use archive::Archive;
 pub use check::{Warning, check};
 pub use manifest::{
     ArchiveInfo, ArchiveKind, ByteOrder, CompressionKind, Entry, Form, MANIFEST_NAME,

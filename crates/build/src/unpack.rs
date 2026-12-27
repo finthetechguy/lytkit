@@ -105,8 +105,10 @@ pub(crate) fn read_archive(stored: &[u8]) -> Result<(Darc, Compression, ArchiveK
     let raw = compression.decode(stored).map_err(fail)?;
     let kind = if raw.starts_with(b"SARC") {
         ArchiveKind::Sarc
-    } else {
+    } else if raw.starts_with(b"darc") {
         ArchiveKind::Darc
+    } else {
+        return Err(Error::Archive("not a darc archive or SARC".into()));
     };
     Ok((
         lytkit_archive::read_files(&raw).map_err(fail)?,
