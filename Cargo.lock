@@ -386,7 +386,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "lytkit-archive"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "lytkit-format",
  "lytkit-testkit",
@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-build"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "lytkit-archive",
  "lytkit-convert",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "clap",
  "lytkit-archive",
@@ -417,13 +417,14 @@ dependencies = [
  "lytkit-render",
  "lytkit-runtime",
  "lytkit-testkit",
+ "lytkit-texture",
  "png",
  "serde_json",
 ]
 
 [[package]]
 name = "lytkit-convert"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "lytkit-format",
  "lytkit-testkit",
@@ -435,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-ffi"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "lytkit-format",
  "lytkit-render",
@@ -445,14 +446,14 @@ dependencies = [
 
 [[package]]
 name = "lytkit-format"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "lytkit-testkit",
 ]
 
 [[package]]
 name = "lytkit-render"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "criterion",
  "libm",
@@ -465,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-runtime"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "libm",
  "lytkit-archive",
@@ -475,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "lytkit-testkit"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "flate2",
  "lytkit-archive",
@@ -485,11 +486,12 @@ dependencies = [
 
 [[package]]
 name = "lytkit-texture"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "bcdec_rs",
  "lytkit-format",
  "lytkit-testkit",
+ "texpresso",
 ]
 
 [[package]]
@@ -709,6 +711,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "texpresso"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8550677e2259d675a7841cb1403db35f330cc9e58674c8c5caa12dd12c51dc71"
+dependencies = [
+ "libm",
 ]
 
 [[package]]

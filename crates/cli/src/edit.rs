@@ -79,7 +79,8 @@ fn write_archive(darc: &Darc, loaded: &Input, dest: &Path) -> Result<(), String>
     let bytes = if loaded.data.starts_with(b"SARC") {
         let mut sarc = Sarc::read(&loaded.data).map_err(|e| e.to_string())?;
         sarc.update(darc).map_err(|e| e.to_string())?;
-        sarc.write().and_then(|raw| loaded.compression.encode(raw))
+        sarc.write()
+            .and_then(|raw| loaded.compression.encode_like(raw, &loaded.start))
     } else {
         darc.write_container(loaded.compression)
     }

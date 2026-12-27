@@ -1,9 +1,11 @@
-//! Convert BCLIM textures to and from PNG.
+//! Convert BCLIM and BFLIM textures to and from PNG.
 
 use std::io::Cursor;
 
-use lytkit_format::{Endian, FileHeader, FileKind, Flavor, Texture, TextureFormat};
-use lytkit_texture::{Image, decode_texture, encode};
+use lytkit_format::{
+    Endian, FileHeader, FileKind, Flavor, Texture, TextureFormat, texture::Gx2Surface,
+};
+use lytkit_texture::{Image, decode_texture, encode, gx2};
 use png::{BitDepth, ColorType, Decoder, Encoder, Transformations};
 
 use crate::Error;
@@ -11,7 +13,7 @@ use crate::Error;
 const DEFAULT_CLIM_VERSION: u32 = 0x0202_0000;
 const DEFAULT_IMAG_SIZE: u32 = 0x10;
 
-const FORMAT_NAMES: [(&str, TextureFormat); 14] = [
+const FORMAT_NAMES: [(&str, TextureFormat); 26] = [
     ("l8", TextureFormat::L8),
     ("a8", TextureFormat::A8),
     ("la4", TextureFormat::La4),
@@ -26,7 +28,78 @@ const FORMAT_NAMES: [(&str, TextureFormat); 14] = [
     ("a4", TextureFormat::A4),
     ("etc1", TextureFormat::Etc1),
     ("etc1a4", TextureFormat::Etc1A4),
+    ("bc1", TextureFormat::Other(12)),
+    ("bc2", TextureFormat::Other(13)),
+    ("bc3", TextureFormat::Other(14)),
+    ("bc4l", TextureFormat::Other(15)),
+    ("bc4a", TextureFormat::Other(16)),
+    ("bc5", TextureFormat::Other(17)),
+    ("rgba8_srgb", TextureFormat::Other(20)),
+    ("bc1_srgb", TextureFormat::Other(21)),
+    ("bc2_srgb", TextureFormat::Other(22)),
+    ("bc3_srgb", TextureFormat::Other(23)),
+    ("rgb10a2", TextureFormat::Other(24)),
+    ("rgb565_indirect", TextureFormat::Other(25)),
 ];
+
+/// The pixel format of a texture.
+///
+/// Wii U formats that the 3DS does not have are [`TextureFormat::Other`] with the BFLIM format number.
+pub fn pixel_format(texture: &Texture) -> TextureFormat {
+    match texture.gx2() {
+        Some(s) if s.format < 10 => TextureFormat::from_u32(s.format.into()),
+        Some(s) => TextureFormat::Other(s.format.into()),
+        None => texture.format,
+    }
+}
+
+// The BFLIM number of a format.
+fn cafe_format(format: TextureFormat) -> Result<u8, Error> {
+    use TextureFormat::{A4, Etc1, Etc1A4, L4, Rgb8};
+    let number = match format {
+        Etc1 | Etc1A4 | L4 | A4 | Rgb8 => None,
+        other => u8::try_from(other.to_u32()).ok(),
+    };
+    number.ok_or_else(|| {
+        let name = format_name(format).unwrap_or("unknown");
+        Error::Unsupported(format!("BFLIM format `{name}`"))
+    })
+}
+
+// Encodes PNG bytes as a Wii U texture, keeping the header and tile layout of `original`.
+fn cafe_texture(
+    png_data: &[u8],
+    format: TextureFormat,
+    original: Option<&Texture>,
+) -> Result<Texture, Error> {
+    let number = cafe_format(format)?;
+    let image = decode_png(png_data)?;
+    let (width, height) = texture_dims(&image)?;
+    let surface = gx2::surface(width, height, number, original.and_then(Texture::gx2))?;
+    let data = gx2::encode(&image, surface)?;
+    let Gx2Surface {
+        alignment,
+        format,
+        tile_mode,
+        swizzle,
+    } = surface;
+    let [a, b] = alignment.to_be_bytes();
+    Ok(Texture {
+        header: original.map_or_else(
+            || FileHeader {
+                magic: FileKind::Texture.magic(Flavor::Cafe),
+                endian: Endian::Big,
+                ..default_header()
+            },
+            |t| t.header.clone(),
+        ),
+        imag_size: original.map_or(DEFAULT_IMAG_SIZE, |t| t.imag_size),
+        width,
+        height,
+        format: TextureFormat::Other(u32::from_be_bytes([a, b, format, swizzle << 5 | tile_mode])),
+        data,
+    })
+}
 
 /// The lowercase name of a texture format, or `None` for an unknown value.
 pub fn format_name(format: TextureFormat) -> Option<&'static str> {
@@ -58,8 +131,8 @@ fn unsupported_color(color: ColorType, depth: BitDepth) -> Error {
 
 /// Whether writing `image` as `format` turns visible colour into grey or nothing.
 pub fn loses_colour(image: &Image, format: TextureFormat) -> bool {
-    use TextureFormat::{A4, A8, L4, L8, La4, La8};
-    matches!(format, L8 | L4 | La8 | La4 | A8 | A4)
+    use TextureFormat::{A4, A8, L4, L8, La4, La8, Other};
+    matches!(format, L8 | L4 | La8 | La4 | A8 | A4 | Other(15..=17))
         && image
             .pixels
             .as_chunks::<4>()
@@ -152,7 +225,7 @@ pub fn texture_to_png(texture: &Texture) -> Result<Vec<u8>, Error> {
     encode_png(&image)
 }
 
-/// Reads a BCLIM file and decodes it to PNG bytes.
+/// Reads a BCLIM or BFLIM file and decodes it to PNG bytes.
 pub fn bclim_to_png(data: &[u8]) -> Result<Vec<u8>, Error> {
     let texture = Texture::read(data)?;
     texture_to_png(&texture)
@@ -178,6 +251,11 @@ pub fn png_to_bclim(png_data: &[u8], format: TextureFormat) -> Result<Vec<u8>, E
     Ok(png_to_texture(png_data, format)?.write()?)
 }
 
+/// Encodes PNG bytes as a BFLIM file in `format`.
+pub fn png_to_bflim(png_data: &[u8], format: TextureFormat) -> Result<Vec<u8>, Error> {
+    Ok(cafe_texture(png_data, format, None)?.write()?)
+}
+
 /// Builds a replacement texture from PNG bytes while keeping footer fields from `original`.
 ///
 /// Uses `original.format` when `format` is `None`.
@@ -186,10 +264,13 @@ pub fn replace_texture(
     png_data: &[u8],
     format: Option<TextureFormat>,
 ) -> Result<Texture, Error> {
+    let target_format = format.unwrap_or_else(|| pixel_format(original));
     if original.header.magic == *b"FLIM" {
-        return Err(Error::Unsupported("BFLIM texture replacement".into()));
+        if original.gx2().is_none() {
+            return Err(Error::Unsupported("little-endian BFLIM texture".into()));
+        }
+        return cafe_texture(png_data, target_format, Some(original));
     }
-    let target_format = format.unwrap_or(original.format);
     let image = decode_png(png_data)?;
     let (width, height) = texture_dims(&image)?;
     let data = encode(&image, target_format)?;
@@ -203,7 +284,7 @@ pub fn replace_texture(
     })
 }
 
-/// Replaces a BCLIM file with PNG bytes while keeping footer fields from `original`.
+/// Replaces a BCLIM or BFLIM file with PNG bytes while keeping footer fields from `original`.
 ///
 /// Uses the original texture format when `format` is `None`.
 pub fn replace_bclim(
@@ -302,6 +383,31 @@ mod tests {
         assert_eq!(reformat.header, original.header);
         assert_eq!(reformat.imag_size, original.imag_size);
         assert_eq!(reformat.format, Rgba8);
+    }
+
+    #[test]
+    fn bflim_keeps_header_and_layout() {
+        let png_in = encode_png(&sample(32, 32)).unwrap();
+        for (name, data) in lytkit_testkit::fixtures::all() {
+            if !name.ends_with(".bflim") {
+                continue;
+            }
+            let old = Texture::read(&data).unwrap();
+            assert!(format_name(pixel_format(&old)).is_some(), "{name}");
+            let new = Texture::read(&replace_bclim(&data, &png_in, None).unwrap()).unwrap();
+            assert_eq!(new.header, old.header, "{name}");
+            assert_eq!(new.data.len(), old.data.len(), "{name}");
+            let (a, b) = (new.gx2().unwrap(), old.gx2().unwrap());
+            assert_eq!((a.format, a.swizzle), (b.format, b.swizzle), "{name}");
+            assert_eq!(a.tile_mode, b.tile_mode, "{name}");
+        }
+        let new = png_to_bflim(&png_in, Rgba8).unwrap();
+        assert_eq!(
+            decode_png(&bclim_to_png(&new).unwrap()).unwrap(),
+            sample(32, 32)
+        );
+        assert!(png_to_bflim(&png_in, Etc1).is_err());
+        assert!(png_to_bclim(&png_in, Other(14)).is_err());
     }
 
     #[test]

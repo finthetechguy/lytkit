@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use lytkit_archive::{Darc, lz11};
-use lytkit_build::{Error, Form, Manifest, Options, build, unpack};
+use lytkit_build::{Edit, Error, Form, Manifest, Options, Patch, build, unpack};
 use lytkit_convert::{decode_png, encode_png};
 use lytkit_testkit::fixtures;
 
@@ -121,4 +121,59 @@ fn blz_project_keeps_compression_after_an_edit() {
     let (edited, kind) = Darc::read_container(&rebuilt.data).unwrap();
     assert_eq!(kind, Compression::Blz);
     assert_eq!(edited.file("file.bin").unwrap().data, [2; 1024]);
+}
+
+#[test]
+fn cafe_sources_compile() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("build/cafe");
+    let _ = fs::remove_dir_all(&dir);
+    let mut sarc = lytkit_archive::Sarc::new(lytkit_archive::Endian::Big);
+    let layout = fixtures::cafe_layout(0x0502_0000).write().unwrap();
+    let texture = fixtures::cafe_texture(9, 4, 5).write().unwrap();
+    sarc.add("blyt/a.bflyt", layout.clone()).unwrap();
+    sarc.add("timg/a.bflim", texture.clone()).unwrap();
+    let stored = sarc.write().unwrap();
+    let mut manifest = unpack(&stored, &dir).unwrap();
+    assert_eq!(build(&dir, Options::default()).unwrap().data, stored);
+    source(&manifest, Form::Toml);
+    let (_, png) = source(&manifest, Form::Png);
+
+    // Without the originals, every file is compiled from its source.
+    for entry in &mut manifest.entries {
+        entry.original = None;
+        entry.hash = None;
+    }
+    fs::write(dir.join("project.toml"), manifest.to_toml().unwrap()).unwrap();
+    let built = build(&dir, Options::default()).unwrap();
+    assert_eq!(built.darc.file("blyt/a.bflyt").unwrap().data, layout);
+    let new = &built.darc.file("timg/a.bflim").unwrap().data;
+    assert_eq!(
+        lytkit_convert::bclim_to_png(new).unwrap(),
+        fs::read(dir.join(png)).unwrap()
+    );
+}
+
+#[test]
+fn yaz0_alignment_survives_edits() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("build/yaz0");
+    let _ = fs::remove_dir_all(&dir);
+    let mut sarc = lytkit_archive::Sarc::new(lytkit_archive::Endian::Big);
+    sarc.add("file.bin", vec![1; 1024]).unwrap();
+    let mut stored = lytkit_archive::yaz0::encode(&sarc.write().unwrap()).unwrap();
+    stored[8..12].copy_from_slice(&0x4000u32.to_be_bytes());
+
+    let manifest = unpack(&stored, &dir).unwrap();
+    let file = dir.join(manifest.entries[0].source.as_ref().unwrap());
+    fs::write(&file, [2; 900]).unwrap();
+    let built = build(&dir, Options::default()).unwrap().data;
+    assert_eq!(built[8..12], stored[8..12]);
+
+    let patch = Patch {
+        edits: vec![Edit::Replace {
+            path: "file.bin".into(),
+            file,
+        }],
+    };
+    let patched = patch.apply(&stored).unwrap().data;
+    assert_eq!(patched[8..12], stored[8..12]);
 }

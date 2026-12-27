@@ -7,6 +7,7 @@ use lytkit_archive::{Compression, Darc};
 use lytkit_format::{Animation, Endian, FileKind, Flavor, Font, Layout, Texture, identify};
 use serde_json::{Value, json};
 
+use crate::textures::format_label;
 use crate::{Input, print_json, version_string};
 
 pub(crate) fn run(path: &Path, as_json: bool) -> Result<(), String> {
@@ -111,7 +112,7 @@ fn texture(t: &Texture) -> Value {
         "kind": "texture",
         "width": t.width,
         "height": t.height,
-        "format": format!("{:?}", t.format),
+        "format": format_label(t),
         "data_size": t.data.len(),
         "size_matches_format": t.size_matches_format(),
     })

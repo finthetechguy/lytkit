@@ -379,6 +379,8 @@ fn yaz0_sarc() {
     assert_eq!(fs::read(&output).unwrap(), fs::read(&dst).unwrap());
     let replacement = format!("blyt/test.bflyt={src}");
     assert!(run(&["patch", &dst, "--replace", &replacement, "-o", &output]).0);
-    let archive = lytkit_archive::Sarc::read_container(&fs::read(output).unwrap()).unwrap();
+    let packed = fs::read(output).unwrap();
+    assert_eq!(packed[8..12], [0, 0, 0x20, 0]);
+    let archive = lytkit_archive::Sarc::read_container(&packed).unwrap();
     assert_eq!(archive.entries()[0].data, fs::read(src).unwrap());
 }

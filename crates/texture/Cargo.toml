@@ -13,6 +13,7 @@ categories = ["multimedia::images", "multimedia::encoding", "no-std"]
 [dependencies]
 bcdec_rs = "0.2.1"
 lytkit-format.workspace = true
+texpresso = { version = "2.0.2", default-features = false }
 
 [dev-dependencies]
 lytkit-testkit.workspace = true

@@ -7,7 +7,8 @@ use std::path::Path;
 use lytkit_archive::darc::{Dir, File, Node};
 use lytkit_archive::{Compression, Darc, Endian};
 use lytkit_convert::{
-    bclan_to_toml, bclim_to_png, bclyt_to_toml, format_name, toml_to_bclan, toml_to_bclyt,
+    bclan_to_toml, bclim_to_png, bclyt_to_toml, format_name, pixel_format, toml_to_bclan,
+    toml_to_bclyt,
 };
 use lytkit_format::Texture;
 
@@ -171,17 +172,17 @@ fn convert(disk: &str, data: &[u8]) -> Converted {
         data: Some(text.into_bytes()),
         format: None,
     };
-    let converted = if lower.ends_with(".bclyt") {
+    let converted = if [".bclyt", ".bflyt"].iter().any(|e| lower.ends_with(e)) {
         bclyt_to_toml(data)
             .ok()
             .filter(|t| toml_to_bclyt(t).is_ok_and(|b| b == data))
             .map(toml)
-    } else if lower.ends_with(".bclan") {
+    } else if [".bclan", ".bflan"].iter().any(|e| lower.ends_with(e)) {
         bclan_to_toml(data)
             .ok()
             .filter(|t| toml_to_bclan(t).is_ok_and(|b| b == data))
             .map(toml)
-    } else if lower.ends_with(".bclim") {
+    } else if [".bclim", ".bflim"].iter().any(|e| lower.ends_with(e)) {
         texture(disk, data)
     } else {
         None
@@ -195,7 +196,7 @@ fn convert(disk: &str, data: &[u8]) -> Converted {
 }
 
 fn texture(disk: &str, data: &[u8]) -> Option<Converted> {
-    let format = format_name(Texture::read(data).ok()?.format)?;
+    let format = format_name(pixel_format(&Texture::read(data).ok()?))?;
     let stem = &disk[..disk.len() - ".bclim".len()];
     Some(Converted {
         form: Form::Png,

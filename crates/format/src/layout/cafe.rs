@@ -47,19 +47,21 @@ impl Pane {
         for _ in 0..count {
             let name = FixedName::read(&mut r)?;
             let flags = r.array()?;
-            let mut target = || -> Result<Option<Reader<'_>>> {
-                let offset = r.u32_usize()?;
-                if offset == 0 {
+            let offsets = [r.u32_usize()?, r.u32_usize()?, r.u32_usize()?];
+            let target = |i: usize| -> Result<Option<Reader<'_>>> {
+                let offset = offsets[i];
+                // Some files point missing data at the common properties.
+                if offset == 0 || (i == 1 && offset == offsets[2]) {
                     return Ok(None);
                 }
                 let at = offset
                     .checked_sub(84)
-                    .ok_or_else(|| r.invalid_at(r.pos() - 4, "invalid override offset"))?;
+                    .ok_or_else(|| r.invalid_at(r.pos() - 12 + i * 4, "invalid override offset"))?;
                 Ok(Some(r.at(at)?))
             };
-            let pane = target()?.as_mut().map(read_section_ref).transpose()?;
-            let data = target()?.as_mut().map(read_section_ref).transpose()?;
-            let common = target()?.map(|v| v.rest());
+            let pane = target(0)?.as_mut().map(read_section_ref).transpose()?;
+            let data = target(1)?.as_mut().map(read_section_ref).transpose()?;
+            let common = target(2)?.map(|v| v.rest());
             overrides.push(Override {
                 name,
                 flags,
@@ -109,7 +111,7 @@ impl Layout {
                 })?)
         };
         let first = r.u32_usize()?;
-        let modern = self.header.version >= 0x0500_0000;
+        let modern = super::cafe_edit::has_slot_names(self.header.version);
         let (instance, mut p) = if modern {
             (Some(read_cstring(&mut at(first)?)?), at(r.u32_usize()?)?)
         } else {

@@ -1,6 +1,6 @@
 //! SARC archives with hash-ordered files and a word-aligned name table.
 
-use crate::{Compression, Darc, Endian, Error, File, Node, Reader, Result, Writer};
+use crate::{Darc, Endian, Error, File, Node, Reader, Result, Writer};
 use alloc::{format, string::String, vec::Vec};
 
 /// One SFAT record.
@@ -182,11 +182,7 @@ impl Sarc {
     pub fn write_container(&self) -> Result<Vec<u8>> {
         match &self.packed {
             Some(data) if !self.original.is_empty() => Ok(data.clone()),
-            Some(original) => {
-                let mut packed = Compression::Yaz0.encode(self.write()?)?;
-                packed[8..16].copy_from_slice(&original[8..16]);
-                Ok(packed)
-            }
+            Some(original) => crate::yaz0::encode_like(&self.write()?, original),
             None => self.write(),
         }
     }

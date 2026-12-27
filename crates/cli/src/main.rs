@@ -179,7 +179,7 @@ enum Cmd {
         #[arg(long)]
         console_rounding: bool,
     },
-    /// List, decode and encode BCLIM textures.
+    /// List, decode and encode BCLIM and BFLIM textures.
     Textures {
         #[command(subcommand)]
         command: textures::TexturesCmd,
@@ -209,7 +209,7 @@ enum Cmd {
     Recolor {
         /// A darc or SARC archive, plain or compressed.
         archive: PathBuf,
-        /// Name of the layout, with or without `.bclyt`.
+        /// Name of the layout, with or without `.bclyt` or `.bflyt`.
         layout: String,
         /// Name of the material.
         material: String,
@@ -227,7 +227,7 @@ enum Cmd {
     SetText {
         /// A darc or SARC archive, plain or compressed.
         archive: PathBuf,
-        /// Name of the layout, with or without `.bclyt`.
+        /// Name of the layout, with or without `.bclyt` or `.bflyt`.
         layout: String,
         /// Name of the text box pane.
         pane: String,
@@ -350,6 +350,8 @@ fn write_line(mut to: impl Write, line: fmt::Arguments<'_>) {
 pub(crate) struct Input {
     pub(crate) data: Vec<u8>,
     pub(crate) compression: Compression,
+    /// The first bytes of the file as stored.
+    pub(crate) start: Vec<u8>,
 }
 
 impl Input {
@@ -361,6 +363,7 @@ impl Input {
             _ if Texture::read(&raw).is_ok() => Compression::None,
             found => found,
         };
+        let start = raw[..raw.len().min(16)].to_vec();
         let data = match compression {
             Compression::None => raw,
             found => found
@@ -368,7 +371,11 @@ impl Input {
                 .map_err(|e| format!("{}: {e}", path.display()))?
                 .into_owned(),
         };
-        Ok(Input { data, compression })
+        Ok(Input {
+            data,
+            compression,
+            start,
+        })
     }
 
     pub(crate) fn is_archive(&self) -> bool {

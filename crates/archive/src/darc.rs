@@ -150,6 +150,14 @@ impl Compression {
             Compression::Lz10 => lz10::encode(&data),
         }
     }
+
+    /// Compresses `data` and keeps the Yaz0 alignment of the file `original`.
+    pub fn encode_like(self, data: Vec<u8>, original: &[u8]) -> Result<Vec<u8>> {
+        match self {
+            Compression::Yaz0 => crate::yaz0::encode_like(&data, original),
+            _ => self.encode(data),
+        }
+    }
 }
 
 /// True if `data` starts with the darc magic outside a BLZ stream.
