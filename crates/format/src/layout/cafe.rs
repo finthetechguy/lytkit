@@ -109,7 +109,7 @@ impl Layout {
                 })?)
         };
         let first = r.u32_usize()?;
-        let modern = self.header.version >= 0x0500_0000;
+        let modern = super::cafe_edit::has_slot_names(self.header.version);
         let (instance, mut p) = if modern {
             (Some(read_cstring(&mut at(first)?)?), at(r.u32_usize()?)?)
         } else {

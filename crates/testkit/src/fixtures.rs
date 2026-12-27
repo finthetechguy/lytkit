@@ -606,7 +606,7 @@ fn cafe_part_body() -> Vec<u8> {
 
 /// A control with one pane and one animation, in the form the layout version uses.
 fn cafe_control(version: u32) -> RawSection {
-    let modern = version >= 0x0500_0000;
+    let modern = version >= 0x0300_0000;
     let mut body = Vec::new();
     if modern {
         body.extend([40, 48].map(u32::to_be_bytes).concat());

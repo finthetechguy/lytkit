@@ -210,20 +210,21 @@ impl PartProperties {
 pub struct OwnedControl {
     /// Control type.
     pub name: String,
-    /// Instance name, only in version 5 and later.
+    /// Instance name, only in version 3 and later.
     pub instance: Option<String>,
     /// Panes in slot order.
     pub panes: Vec<FixedName<24>>,
     /// Animations in slot order.
     pub animations: Vec<String>,
-    /// Name of each pane slot, only in version 5 and later.
+    /// Name of each pane slot, only in version 3 and later.
     pub pane_slots: Vec<String>,
-    /// Name of each animation slot, only in version 5 and later.
+    /// Name of each animation slot, only in version 3 and later.
     pub animation_slots: Vec<String>,
 }
 
-fn has_slot_names(version: u32) -> bool {
-    version >= 0x0500_0000
+/// Whether controls of this layout version name the instance and each slot.
+pub(super) fn has_slot_names(version: u32) -> bool {
+    version >= 0x0300_0000
 }
 
 // Reads strings from a table of offsets that count from the table.
@@ -412,7 +413,12 @@ mod tests {
             animation_slots: vec!["Select".into(), "Cancel".into()],
             ..old.clone()
         };
-        for (version, control) in [(0x0202_0000, &old), (0x0502_0000, &new)] {
+        for (version, control) in [
+            (0x0202_0000, &old),
+            (0x0303_0000, &new),
+            (0x0400_0000, &new),
+            (0x0502_0000, &new),
+        ] {
             let section = control.write(version).unwrap();
             assert_eq!(
                 OwnedControl::read(&section.body, version).unwrap(),
