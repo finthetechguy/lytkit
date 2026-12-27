@@ -12,6 +12,7 @@ repository.workspace = true
 [dependencies]
 lytkit-archive.workspace = true
 lytkit-build.workspace = true
+lytkit-convert.workspace = true
 lytkit-format.workspace = true
 
 [dev-dependencies]

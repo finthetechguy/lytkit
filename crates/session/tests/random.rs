@@ -1,7 +1,7 @@
 //! Random edits, compared with a record of every state.
 
 use lytkit_format::{Layout, layout::PaneKind};
-use lytkit_session::Session;
+use lytkit_session::{NewPane, Session};
 use lytkit_testkit::fixtures;
 
 struct Random(u64);
@@ -22,8 +22,26 @@ fn random_edit(session: &mut Session, path: &str, r: &mut Random) {
     let other = names[r.below(names.len())].clone();
     let groups = layout.group_names();
     let group = groups[r.below(groups.len())].clone();
-    let (what, n) = (r.below(9), r.below(200));
+    let (what, n) = (r.below(15), r.below(200));
     // Edits that the layout does not allow must leave no trace, so errors are fine here.
+    let kinds = [
+        NewPane::Null,
+        NewPane::Picture,
+        NewPane::Text,
+        NewPane::Bounding,
+    ];
+    let _ = match what {
+        9 => session.add_pane(path, &name, kinds[n % 4]).map(drop),
+        10 => session.duplicate_pane(path, &name).map(drop),
+        11 => session.delete_pane(path, &name),
+        12 => session.rename_pane(path, &name, &format!("P_New_{n}"), &[]),
+        13 => session.move_pane(path, &name, &other, Some(n % 3)),
+        14 => session.remove_from_group(path, &group, &name),
+        _ => Ok(()),
+    };
+    if what >= 9 {
+        return;
+    }
     let _ = session.edit(path, "Random edit", |layout: &mut Layout| {
         let pane = &mut layout.pane_mut(&name).unwrap().pane;
         match what {

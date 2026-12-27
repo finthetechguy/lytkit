@@ -8,8 +8,10 @@
 mod change;
 mod error;
 mod history;
+mod ops;
 mod session;
 
 pub use change::Change;
 pub use error::Error;
+pub use ops::NewPane;
 pub use session::{FileKind, Session};
