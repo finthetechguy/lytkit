@@ -7,6 +7,7 @@ use lytkit_session::Frame;
 
 use crate::canvas::Canvas;
 use crate::host::{Host, OpenedFile, Replies, Reply, read_dropped};
+use crate::properties::Properties;
 use crate::{Document, tree};
 
 /// The editor.
@@ -18,6 +19,7 @@ pub struct Editor {
     // Counts the opened archives, so that the pictures of one are not used for the next.
     opened: u64,
     canvas: Canvas,
+    properties: Properties,
     error: Option<String>,
 }
 
@@ -32,6 +34,7 @@ impl Editor {
             document: None,
             opened: 0,
             canvas: Canvas::new(context),
+            properties: Properties::default(),
             error: None,
         }
     }
@@ -44,6 +47,11 @@ impl Editor {
     /// The open archive.
     pub fn document(&self) -> Option<&Document> {
         self.document.as_ref()
+    }
+
+    /// The open archive, for changing.
+    pub fn document_mut(&mut self) -> Option<&mut Document> {
+        self.document.as_mut()
     }
 
     /// The last picture of the layout.
@@ -71,6 +79,7 @@ impl Editor {
         match Document::open(file) {
             Ok(document) => {
                 self.document = Some(document);
+                self.properties = Properties::default();
                 self.opened += 1;
                 self.error = None;
             }
@@ -141,6 +150,17 @@ impl eframe::App for Editor {
                         tree::files(ui, document);
                         ui.separator();
                         tree::panes(ui, document);
+                    });
+            });
+        egui::Panel::right("properties")
+            .default_size(300.0)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if let Err(error) = self.properties.show(ui, document) {
+                            self.error = Some(error);
+                        }
                     });
             });
         egui::CentralPanel::default().show(ui, |ui| self.canvas.show(ui, self.opened, document));

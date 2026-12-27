@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use lytkit_format::Layout;
+use lytkit_format::layout::Pane;
 use lytkit_session::{Error, FileKind, Screen, Session};
 
 use crate::host::OpenedFile;
@@ -67,6 +68,24 @@ impl Document {
     pub fn select(&mut self, pane: Option<String>) {
         self.reveal = pane.is_some();
         self.pane = pane;
+    }
+
+    /// Replaces the pane of the same name in the layout that is shown.
+    pub fn edit_pane(&mut self, label: &str, new: Pane) -> Result<(), Error> {
+        let Some(path) = &self.layout else {
+            return Ok(());
+        };
+        self.session.edit(path, label, |layout| {
+            let name = new.name.to_string();
+            if layout.panes().filter(|n| n.pane.name == new.name).count() > 1 {
+                let message = format!("several panes are named `{name}`");
+                return Err(Error::Refused(message));
+            }
+            if let Some(node) = layout.pane_mut(&name) {
+                node.pane = new;
+            }
+            Ok(())
+        })
     }
 
     /// The layout that is shown, or why it cannot be read.

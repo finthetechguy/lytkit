@@ -6,7 +6,9 @@
 mod app;
 mod canvas;
 mod document;
+mod fields;
 pub mod host;
+mod properties;
 mod tree;
 mod worker;
 
