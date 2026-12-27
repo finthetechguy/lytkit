@@ -174,6 +174,14 @@ impl NameDoc {
     }
 }
 
+/// Keeps the first `M` bytes of a name.
+pub(crate) fn cut_name<const N: usize, const M: usize>(name: &FixedName<N>) -> FixedName<M> {
+    let mut out = FixedName([0; M]);
+    let len = N.min(M);
+    out.0[..len].copy_from_slice(&name.0[..len]);
+    out
+}
+
 /// Lossless representation of a 4-byte section or file magic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -273,6 +281,12 @@ impl HeaderDoc {
             reserved: h.reserved,
             extra: h.extra.clone(),
         }
+    }
+
+    /// True for a Wii U file.
+    pub(crate) fn is_cafe(&self) -> bool {
+        matches!(&self.magic, MagicDoc::Text(m) if m.starts_with('F'))
+            && self.endian == EndianDoc::Big
     }
 
     /// Converts back into a binary file header.

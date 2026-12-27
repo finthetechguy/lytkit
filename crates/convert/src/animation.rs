@@ -1,24 +1,25 @@
 //! Lossless conversion between [`Animation`] files and TOML.
 
-use lytkit_format::Animation;
 use lytkit_format::animation::{
     AnimBlock, AnimEntry, AnimGroupRef, AnimInfo, AnimTag, AnimTagCurves, AnimTarget, AnimTrack,
-    HermiteKey, Keys, StepKey,
+    CafeAnimInfo, CafeAnimTag, HermiteKey, Keys, StepKey,
 };
+use lytkit_format::{Animation, Endian, FixedName};
 use serde::{Deserialize, Serialize};
 
 use crate::common::{
-    Float32, HeaderDoc, MagicDoc, NameDoc, RawSectionDoc, is_zero_bytes, is_zero_u8, is_zero_u16,
+    Float32, HeaderDoc, MagicDoc, NameDoc, RawSectionDoc, cut_name, is_zero_bytes, is_zero_u8,
+    is_zero_u16,
 };
 use crate::{Error, from_toml, to_toml};
 
-/// Converts a binary animation (`CLAN`) into lossless TOML text.
+/// Converts a binary animation (`CLAN` or Wii U `FLAN`) into lossless TOML text.
 pub fn bclan_to_toml(data: &[u8]) -> Result<String, Error> {
     let anim = Animation::read(data)?;
     animation_to_toml(&anim)
 }
 
-/// Converts lossless TOML text into a binary animation (`CLAN`).
+/// Converts lossless TOML text into a binary animation (`CLAN` or Wii U `FLAN`).
 pub fn toml_to_bclan(text: &str) -> Result<Vec<u8>, Error> {
     let anim = animation_from_toml(text)?;
     Ok(anim.write()?)
@@ -53,6 +54,10 @@ struct AnimationDoc {
 
 impl AnimationDoc {
     fn from_animation(anim: &Animation) -> Result<Self, Error> {
+        if anim.header.magic == *b"FLAN" && anim.header.endian == Endian::Little {
+            return Err(Error::Unsupported("Switch animation".into()));
+        }
+        let shared = || Error::Unsupported("animation name shared by several full names".into());
         let mut tag = None;
         let mut info = None;
         let mut entries = Vec::new();
@@ -62,15 +67,26 @@ impl AnimationDoc {
 
         for block in &anim.blocks {
             match block {
-                AnimBlock::Tag(v) => {
+                AnimBlock::Tag(_) | AnimBlock::CafeTag(_) => {
                     if tag.is_some() {
                         non_canonical = true;
                     } else {
-                        tag = Some(AnimTagDoc::from_tag(v));
+                        tag = Some(match block {
+                            AnimBlock::CafeTag(v) => {
+                                let mut doc = AnimTagDoc::from_tag(&v.tag);
+                                for (i, group) in doc.groups.iter_mut().enumerate() {
+                                    group.name =
+                                        NameDoc::from_fixed(&v.name(i).ok_or_else(shared)?);
+                                }
+                                doc
+                            }
+                            AnimBlock::Tag(v) => AnimTagDoc::from_tag(v),
+                            _ => continue,
+                        });
                     }
                     order.push("tag".to_owned());
                 }
-                AnimBlock::Info(v) => {
+                AnimBlock::Info(v) | AnimBlock::CafeInfo(CafeAnimInfo { info: v, .. }) => {
                     if info.is_some() {
                         non_canonical = true;
                     } else {
@@ -81,7 +97,16 @@ impl AnimationDoc {
                             textures: v.textures.clone(),
                         });
                     }
-                    entries = v.entries.iter().map(AnimEntryDoc::from_entry).collect();
+                    entries = v
+                        .entries
+                        .iter()
+                        .map(AnimEntryDoc::from_entry)
+                        .collect::<Vec<_>>();
+                    if let AnimBlock::CafeInfo(full) = block {
+                        for (i, entry) in entries.iter_mut().enumerate() {
+                            entry.name = NameDoc::from_fixed(&full.name(i).ok_or_else(shared)?);
+                        }
+                    }
                     order.push("info".to_owned());
                 }
                 AnimBlock::Raw(v) => {
@@ -108,19 +133,37 @@ impl AnimationDoc {
 
     fn to_animation(&self) -> Result<Animation, Error> {
         let header = self.header.to_header()?;
-        let mut tag = self.tag.as_ref().map(AnimTagDoc::to_tag).transpose()?;
+        let cafe = self.header.is_cafe();
+        let mut tag = match &self.tag {
+            Some(t) if cafe => Some(AnimBlock::CafeTag(t.to_cafe()?)),
+            Some(t) => Some(AnimBlock::Tag(t.to_tag(|g| g.name.to_fixed())?)),
+            None => None,
+        };
         let mut info = match &self.info {
             Some(i) => {
+                let mut names = Vec::new();
                 let mut entries = Vec::with_capacity(self.entries.len());
                 for e in &self.entries {
-                    entries.push(e.to_entry()?);
+                    let name = if cafe {
+                        let full = e.name.to_fixed()?;
+                        names.push(full);
+                        cut_name(&full)
+                    } else {
+                        e.name.to_fixed()?
+                    };
+                    entries.push(e.to_entry(name)?);
                 }
-                Some(AnimInfo {
+                let info = AnimInfo {
                     frame_size: i.frame_size,
                     looped: i.looped,
                     reserved: i.reserved,
                     textures: i.textures.clone(),
                     entries,
+                };
+                Some(if cafe {
+                    AnimBlock::CafeInfo(CafeAnimInfo { info, names })
+                } else {
+                    AnimBlock::Info(info)
                 })
             }
             None => None,
@@ -136,13 +179,13 @@ impl AnimationDoc {
                             let v = tag
                                 .take()
                                 .ok_or_else(|| Error::InvalidToml("missing tag block".into()))?;
-                            blocks.push(AnimBlock::Tag(v));
+                            blocks.push(v);
                         }
                         "info" => {
                             let v = info
                                 .take()
                                 .ok_or_else(|| Error::InvalidToml("missing info block".into()))?;
-                            blocks.push(AnimBlock::Info(v));
+                            blocks.push(v);
                         }
                         "raw" => {
                             let v = raw_sections.next().ok_or_else(|| {
@@ -158,13 +201,13 @@ impl AnimationDoc {
             }
             None => {
                 if let Some(v) = tag.take() {
-                    blocks.push(AnimBlock::Tag(v));
+                    blocks.push(v);
                 }
                 for r in raw_sections {
                     blocks.push(AnimBlock::Raw(r?));
                 }
                 if let Some(v) = info.take() {
-                    blocks.push(AnimBlock::Info(v));
+                    blocks.push(v);
                 }
             }
         }
@@ -220,11 +263,24 @@ impl AnimTagDoc {
         }
     }
 
-    fn to_tag(&self) -> Result<AnimTag, Error> {
+    fn to_cafe(&self) -> Result<CafeAnimTag, Error> {
+        let mut names = Vec::with_capacity(self.groups.len());
+        let tag = self.to_tag(|g| {
+            let full = g.name.to_fixed()?;
+            names.push(full);
+            Ok(cut_name(&full))
+        })?;
+        Ok(CafeAnimTag { tag, names })
+    }
+
+    fn to_tag(
+        &self,
+        mut name: impl FnMut(&AnimGroupRefDoc) -> Result<FixedName<0x10>, Error>,
+    ) -> Result<AnimTag, Error> {
         let mut groups = Vec::with_capacity(self.groups.len());
         for g in &self.groups {
             groups.push(AnimGroupRef {
-                name: g.name.to_fixed()?,
+                name: name(g)?,
                 reserved: g.reserved,
             });
         }
@@ -311,13 +367,13 @@ impl AnimEntryDoc {
         }
     }
 
-    fn to_entry(&self) -> Result<AnimEntry, Error> {
+    fn to_entry(&self, name: FixedName<0x14>) -> Result<AnimEntry, Error> {
         let mut tags = Vec::with_capacity(self.tags.len());
         for t in &self.tags {
             tags.push(t.to_tag()?);
         }
         Ok(AnimEntry {
-            name: self.name.to_fixed()?,
+            name,
             target: self.target.clone().into(),
             reserved: self.reserved,
             tags,
@@ -549,12 +605,14 @@ const CLTS_TARGETS: &[&str] = &["translate_x", "translate_y", "rotate", "scale_x
 
 fn target_table(tag: [u8; 4]) -> Option<&'static [&'static str]> {
     match &tag {
-        b"CLPA" => Some(CLPA_TARGETS),
-        b"CLVI" => Some(CLVI_TARGETS),
-        b"CLVC" => Some(CLVC_TARGETS),
+        b"CLPA" | b"FLPA" => Some(CLPA_TARGETS),
+        b"CLVI" | b"FLVI" => Some(CLVI_TARGETS),
+        b"CLVC" | b"FLVC" => Some(CLVC_TARGETS),
         b"CLMC" => Some(CLMC_TARGETS),
-        b"CLTP" => Some(CLTP_TARGETS),
-        b"CLTS" => Some(CLTS_TARGETS),
+        // Wii U materials have no TEV constants.
+        b"FLMC" => Some(&CLMC_TARGETS[..8]),
+        b"CLTP" | b"FLTP" => Some(CLTP_TARGETS),
+        b"CLTS" | b"FLTS" => Some(CLTS_TARGETS),
         _ => None,
     }
 }
@@ -578,7 +636,8 @@ fn target_index(tag: [u8; 4], name: &str) -> Result<u8, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lytkit_format::{Endian, FileHeader, FixedName, RawSection};
+    use lytkit_format::{FileHeader, RawSection};
+    use lytkit_testkit::fixtures;
 
     fn sample() -> Animation {
         let track = |target, keys| AnimTrack {
@@ -693,6 +752,18 @@ mod tests {
         assert!(text.contains("target = \"texture\""));
         let back = toml_to_bclan(&text).unwrap();
         assert_eq!(back, bytes);
+    }
+
+    #[test]
+    fn cafe_animation_round_trip() {
+        let anim = fixtures::cafe_animation();
+        let bytes = anim.write().unwrap();
+        let text = bclan_to_toml(&bytes).unwrap();
+        assert!(text.contains(fixtures::CAFE_GROUP));
+        assert!(text.contains(fixtures::CAFE_PANE));
+        assert!(text.contains("target = \"translate_x\""));
+        assert_eq!(animation_from_toml(&text).unwrap(), anim);
+        assert_eq!(toml_to_bclan(&text).unwrap(), bytes);
     }
 
     #[test]

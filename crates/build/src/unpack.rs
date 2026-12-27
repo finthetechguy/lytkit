@@ -171,12 +171,12 @@ fn convert(disk: &str, data: &[u8]) -> Converted {
         data: Some(text.into_bytes()),
         format: None,
     };
-    let converted = if lower.ends_with(".bclyt") {
+    let converted = if [".bclyt", ".bflyt"].iter().any(|e| lower.ends_with(e)) {
         bclyt_to_toml(data)
             .ok()
             .filter(|t| toml_to_bclyt(t).is_ok_and(|b| b == data))
             .map(toml)
-    } else if lower.ends_with(".bclan") {
+    } else if [".bclan", ".bflan"].iter().any(|e| lower.ends_with(e)) {
         bclan_to_toml(data)
             .ok()
             .filter(|t| toml_to_bclan(t).is_ok_and(|b| b == data))

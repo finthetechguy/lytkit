@@ -248,12 +248,12 @@ fn file_data(dir: &Path, entry: &Entry) -> Result<Vec<u8>, Error> {
             let text = String::from_utf8(source)
                 .map_err(|_| fail(format!("`{source_path}` is not UTF-8")))?;
             let path = entry.path.to_ascii_lowercase();
-            let compiled = if path.ends_with(".bclyt") {
+            let compiled = if [".bclyt", ".bflyt"].iter().any(|e| path.ends_with(e)) {
                 toml_to_bclyt(&text)
-            } else if path.ends_with(".bclan") {
+            } else if [".bclan", ".bflan"].iter().any(|e| path.ends_with(e)) {
                 toml_to_bclan(&text)
             } else {
-                return Err(fail("only `.bclyt` and `.bclan` files can be TOML".into()));
+                return Err(fail("only layouts and animations can be TOML".into()));
             };
             compiled.map_err(|e| fail(e.to_string()))
         }
