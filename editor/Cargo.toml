@@ -14,9 +14,11 @@ publish = false
 members = ["."]
 
 [dependencies]
+lytkit-convert = { path = "../crates/convert" }
 lytkit-format = { path = "../crates/format" }
 lytkit-runtime = { path = "../crates/runtime" }
 lytkit-session = { path = "../crates/session" }
+lytkit-texture = { path = "../crates/texture" }
 rfd = "0.18"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

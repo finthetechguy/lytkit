@@ -27,7 +27,14 @@ pub(crate) fn files(ui: &mut egui::Ui, document: &mut Document) {
         if !files.is_empty() {
             ui.collapsing(format!("{title} ({})", files.len()), |ui| {
                 for path in files {
-                    ui.label(path);
+                    if kind != FileKind::Texture {
+                        ui.label(path);
+                        continue;
+                    }
+                    let shown = document.texture.as_ref() == Some(&path);
+                    if ui.selectable_label(shown, &path).clicked() {
+                        document.show_texture(path);
+                    }
                 }
             });
         }
@@ -142,6 +149,7 @@ impl Tree {
         }
         if rows.clicked.is_some() {
             document.pane = rows.clicked;
+            document.texture = None;
         }
         match rows.act {
             Some(act) => self.apply(document, act),

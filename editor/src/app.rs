@@ -7,8 +7,9 @@ use lytkit_session::Frame;
 
 use crate::Document;
 use crate::canvas::Canvas;
-use crate::host::{Host, OpenedFile, Replies, Reply, Save, Ticket, read_dropped};
+use crate::host::{Host, OpenedFile, Replies, Reply, Save, Ticket, Wanted, read_dropped};
 use crate::properties::Properties;
+use crate::textures::Ask;
 use crate::tree::{self, Tree};
 
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -161,6 +162,11 @@ impl Editor {
         {
             match reply {
                 Reply::Opened(file) => self.ask_if_changed(ui, Next::Open(file)),
+                Reply::Imported(file, wanted) => self.import(file, wanted),
+                Reply::Exported(name) => {
+                    let text = format!("Saved {name}.");
+                    self.message = Some(Message { text, error: false });
+                }
                 Reply::Saved(file, ticket) => self.saved(ui, file, ticket),
                 Reply::Conflict(save) => self.question = Some(Question::Conflict(save)),
                 Reply::Cancelled => self.after_save = None,
@@ -169,6 +175,31 @@ impl Editor {
                     self.fail(text);
                 }
             }
+        }
+    }
+
+    /// Uses a file that was chosen for the open archive.
+    fn import(&mut self, file: OpenedFile, wanted: Wanted) {
+        let Wanted::Texture {
+            document: opened,
+            path,
+            format,
+        } = wanted;
+        // Another archive can be open by now.
+        let Some(document) = self.document.as_mut().filter(|_| opened == self.opened) else {
+            return;
+        };
+        self.properties.finish(document);
+        self.canvas.let_go();
+        document.session.end_gesture();
+        let replaced = document.session.replace_texture(&path, &file.data, format);
+        match replaced {
+            Ok(None) => self.message = None,
+            Ok(Some(warning)) => {
+                let text = format!("{path}: {warning}.");
+                self.message = Some(Message { text, error: false });
+            }
+            Err(error) => self.fail(format!("{}: {error}", file.name)),
         }
     }
 
@@ -463,6 +494,19 @@ impl Editor {
             });
         let canvas = egui::CentralPanel::default()
             .show(ui, |ui| self.canvas.show(ui, self.opened, document));
+        match self.properties.take_ask() {
+            Some(Ask::Replace(path, format)) => {
+                let document = self.opened;
+                let wanted = Wanted::Texture {
+                    document,
+                    path,
+                    format,
+                };
+                self.host.import(wanted, self.replies.clone());
+            }
+            Some(Ask::Export(file)) => self.host.export(file, self.replies.clone()),
+            None => {}
+        }
         failed = failed.or(refused).or(canvas.inner.err());
         if let Some(error) = failed {
             self.fail(error);

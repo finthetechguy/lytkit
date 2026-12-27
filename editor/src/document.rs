@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use lytkit_format::Layout;
-use lytkit_format::layout::Pane;
+use lytkit_format::layout::{Material, Pane};
 use lytkit_session::{Error, FileKind, Screen, Session};
 
 use crate::host::OpenedFile;
@@ -24,6 +24,8 @@ pub struct Document {
     pub layout: Option<String>,
     /// Name of the selected pane.
     pub pane: Option<String>,
+    /// Path of the texture that is shown in place of a pane.
+    pub texture: Option<String>,
     /// The screen to draw on.
     pub screen: Screen,
     /// True until the tree has scrolled to the selected pane.
@@ -40,6 +42,7 @@ impl Document {
             stored: file.data.into(),
             layout: None,
             pane: None,
+            texture: None,
             screen: Screen::Top,
             reveal: false,
         };
@@ -57,6 +60,7 @@ impl Document {
 
     /// Shows a layout, on the screen that fits.
     pub fn show_layout(&mut self, path: String) {
+        self.texture = None;
         if self.layout.as_ref() == Some(&path) {
             return;
         }
@@ -85,6 +89,13 @@ impl Document {
     pub fn select(&mut self, pane: Option<String>) {
         self.reveal = pane.is_some();
         self.pane = pane;
+        self.texture = None;
+    }
+
+    /// Shows a texture file, and selects no pane.
+    pub fn show_texture(&mut self, path: String) {
+        self.pane = None;
+        self.texture = Some(path);
     }
 
     /// The selected pane as it is now.
@@ -106,6 +117,26 @@ impl Document {
             }
             if let Some(node) = layout.pane_mut(&name) {
                 node.pane = new;
+            }
+            Ok(())
+        });
+        edited.map_err(|error| error.to_string())
+    }
+
+    /// Replaces a material of the layout that is shown.
+    pub(crate) fn edit_material(
+        &mut self,
+        label: &str,
+        index: u16,
+        new: Material,
+    ) -> Result<(), String> {
+        let Some(path) = &self.layout else {
+            return Ok(());
+        };
+        let edited = self.session.edit(path, label, |layout| {
+            let materials = layout.materials_mut();
+            if let Some(material) = materials.and_then(|m| m.get_mut(usize::from(index))) {
+                *material = new;
             }
             Ok(())
         });

@@ -3,10 +3,9 @@
 mod common;
 
 use common::*;
-use eframe::egui::accesskit::Role;
 use eframe::egui::{self, Key, Modifiers, PointerButton};
-use egui_kittest::kittest::{NodeT, Queryable};
-use egui_kittest::{Harness, Node};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use lytkit_editor::Editor;
 use lytkit_format::layout::{Pane, TextBox};
 use lytkit_format::{Rgba, Vec2, Vec3};
@@ -42,15 +41,6 @@ fn text(harness: &Harness<'_, Editor>) -> TextBox {
 
 fn session<'a>(harness: &'a Harness<'_, Editor>) -> &'a Session {
     &harness.state().document().unwrap().session
-}
-
-/// The field with a name, and not the text beside it.
-fn field<'a>(harness: &'a Harness<'_, Editor>, label: &'a str) -> Node<'a> {
-    let fields = harness.get_all_by_label(label);
-    let mut fields = fields.filter(|n| n.accesskit_node().role() != Role::Label);
-    let field = fields.next().unwrap_or_else(|| panic!("no field {label}"));
-    assert!(fields.next().is_none(), "several fields {label}");
-    field
 }
 
 fn set_number(harness: &mut Harness<'_, Editor>, label: &str, value: f64) {

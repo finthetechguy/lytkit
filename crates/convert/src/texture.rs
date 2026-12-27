@@ -117,6 +117,17 @@ pub fn format_from_name(name: &str) -> Option<TextureFormat> {
         .map(|(_, f)| *f)
 }
 
+/// The names and formats that an image can be written as on a console.
+pub fn texture_formats(flavor: Flavor) -> Vec<(&'static str, TextureFormat)> {
+    let formats = FORMAT_NAMES.iter().copied();
+    formats
+        .filter(|&(_, format)| match flavor {
+            Flavor::Cafe => cafe_format(format).is_ok(),
+            _ => !matches!(format, TextureFormat::Other(_)),
+        })
+        .collect()
+}
+
 fn encode_error(e: png::EncodingError) -> Error {
     Error::Png(format!("encode failed: {e}"))
 }
@@ -323,6 +334,29 @@ mod tests {
     use super::*;
     use TextureFormat::*;
     use lytkit_texture::decode;
+
+    #[test]
+    fn listed_formats_can_be_written() {
+        let image = Image {
+            width: 40,
+            height: 20,
+            pixels: vec![128; 40 * 20 * 4],
+        };
+        let png = encode_png(&image).unwrap();
+        for flavor in [Flavor::Ctr, Flavor::Cafe] {
+            let formats = texture_formats(flavor);
+            assert!(formats.len() > 10);
+            for (name, format) in formats {
+                let data = match flavor {
+                    Flavor::Cafe => png_to_bflim(&png, format),
+                    _ => png_to_bclim(&png, format),
+                };
+                let texture = Texture::read(&data.expect(name)).unwrap();
+                assert_eq!(pixel_format(&texture), format, "{name}");
+                texture_to_png(&texture).expect(name);
+            }
+        }
+    }
 
     const NON_ETC_FORMATS: [TextureFormat; 12] = [
         Rgba8, Rgb8, Rgba5551, Rgb565, Rgba4, La8, HiLo8, L8, A8, La4, L4, A4,

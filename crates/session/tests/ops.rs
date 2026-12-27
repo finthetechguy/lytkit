@@ -533,6 +533,57 @@ fn replace_a_texture() {
 }
 
 #[test]
+fn set_the_texture_of_a_material() {
+    for (mut session, path) in sessions() {
+        let files = session.files().into_iter();
+        let mut textures = files.filter(|(_, k)| *k == FileKind::Texture);
+        let texture = textures.next().unwrap().0;
+        let texture = texture.rsplit('/').next().unwrap();
+        let material = |s: &Session, pane: &str| {
+            let layout = s.layout(path).unwrap();
+            let kind = layout.pane(pane).unwrap().pane.kind.content().clone();
+            let PaneKind::Picture(picture) = kind else {
+                panic!("not a picture");
+            };
+            let index = usize::from(picture.material);
+            (index, layout.materials()[index].clone(), picture)
+        };
+        // A map that is there keeps its other settings.
+        let (index, before, _) = material(&session, "P_Picture");
+        assert!(!before.tex_maps.is_empty());
+        applies(&mut session, path, |s| {
+            s.set_texture(path, index, 0, texture)
+        });
+        let listed = session.layout(path).unwrap().textures().to_vec();
+        let place = listed.iter().position(|t| t == texture).unwrap();
+        let (_, mut after, _) = material(&session, "P_Picture");
+        assert_eq!(usize::from(after.tex_maps[0].texture), place);
+        after.tex_maps[0].texture = before.tex_maps[0].texture;
+        assert_eq!(after, before);
+
+        // A new picture gets its first map.
+        let name = session.add_pane(path, "RootPane", NewPane::Picture);
+        let name = name.unwrap();
+        let (index, _, _) = material(&session, &name);
+        applies(&mut session, path, |s| {
+            s.set_texture(path, index, 0, texture)
+        });
+        let (_, new, picture) = material(&session, &name);
+        assert_eq!(usize::from(new.tex_maps[0].texture), place);
+        assert_eq!((new.tex_srts.len(), new.tex_coord_gens.len()), (1, 1));
+        assert_eq!(picture.tex_coords.len(), 1);
+        assert_eq!(picture.tex_coords[0].bottom_right, Vec2::new(1.0, 1.0));
+        assert_eq!(session.layout(path).unwrap().textures(), listed);
+
+        refused(&mut session, |s| s.set_texture(path, index, 1, texture));
+        refused(&mut session, |s| s.set_texture(path, 999, 0, texture));
+        refused(&mut session, |s| {
+            s.set_texture(path, index, 0, "none.bclim")
+        });
+    }
+}
+
+#[test]
 fn an_empty_archive_opens() {
     let data = Sarc::new(Endian::Big).write().unwrap();
     let mut session = Session::open(&data).unwrap();

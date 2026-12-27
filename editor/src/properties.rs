@@ -4,13 +4,19 @@ use eframe::egui;
 use lytkit_format::layout::{Pane, PaneKind, TextBox};
 use lytkit_format::{Flavor, Layout, Rgba, Vec2};
 
+use crate::material::{self, Edit};
+use crate::textures::{Ask, Textures};
 use crate::{Document, fields, tree};
 
 /// Groups the changes of one drag, or of typing in one field, into one undo step.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Properties {
     // The pane and the field of the open step.
     open: Option<(String, &'static str)>,
+    // The material that is shown, if the pane has several.
+    material: Option<u16>,
+    textures: Textures,
+    ask: Option<Ask>,
 }
 
 impl Properties {
@@ -21,6 +27,11 @@ impl Properties {
         }
     }
 
+    /// What the user asked to do with a texture, once.
+    pub(crate) fn take_ask(&mut self) -> Option<Ask> {
+        self.ask.take()
+    }
+
     /// Shows the fields and applies a change.
     pub(crate) fn show(
         &mut self,
@@ -28,6 +39,11 @@ impl Properties {
         document: &mut Document,
     ) -> Result<(), String> {
         ui.heading("Properties");
+        if let Some(path) = &document.texture {
+            ui.label(path);
+            self.ask = self.textures.show(ui, &document.session, path)?;
+            return Ok(());
+        }
         let Some(Ok(layout)) = document.current() else {
             return Ok(());
         };
@@ -38,21 +54,79 @@ impl Properties {
         let mut pane = node.pane.clone();
         ui.label(format!("{} ({})", pane.name, tree::kind_name(&pane.kind)));
         let changed = show_pane(ui, &layout, &mut pane);
+        let edit = self.show_material(ui, &layout, &pane, document);
 
         let still = ui.input(|i| i.pointer.any_down()) || ui.ctx().egui_wants_keyboard_input();
-        let Some(label) = changed else {
-            if !still {
-                self.finish(document);
+        if let Some(label) = changed {
+            self.begin(document, pane.name.to_string(), label);
+            return document.edit_pane(label, pane);
+        }
+        match edit? {
+            Some((index, Edit::Fields(label, new))) => {
+                self.begin(document, format!("material {index}"), label);
+                document.edit_material(label, index, *new)
             }
-            return Ok(());
-        };
-        let open = Some((pane.name.to_string(), label));
+            Some((index, Edit::Texture(map, name))) => {
+                self.finish(document);
+                let Some(path) = document.layout.clone() else {
+                    return Ok(());
+                };
+                let session = &mut document.session;
+                let set = session.set_texture(&path, index.into(), map, &name);
+                set.map_err(|error| error.to_string())
+            }
+            None => {
+                if !still {
+                    self.finish(document);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Starts an undo step, unless the one for this field is still open.
+    fn begin(&mut self, document: &mut Document, owner: String, label: &'static str) {
+        let open = Some((owner, label));
         if self.open != open {
             document.session.end_gesture();
             document.session.begin_gesture();
             self.open = open;
         }
-        document.edit_pane(label, pane)
+    }
+
+    /// Shows a material of the pane, and returns its index with a change.
+    fn show_material(
+        &mut self,
+        ui: &mut egui::Ui,
+        layout: &Layout,
+        pane: &Pane,
+        document: &Document,
+    ) -> Result<Option<(u16, Edit)>, String> {
+        let materials = material::materials(pane);
+        let Some(&(first, _)) = materials.first() else {
+            return Ok(None);
+        };
+        ui.separator();
+        let name = |index: u16| layout.material_name(index.into()).unwrap_or_default();
+        let chosen = self
+            .material
+            .filter(|m| materials.iter().any(|(i, _)| i == m));
+        let mut chosen = chosen.unwrap_or(first);
+        if materials.len() > 1 {
+            ui.label("Material");
+            let options = materials.iter();
+            let options: Vec<_> = options
+                .map(|(index, part)| (*index, format!("{part}: {}", name(*index))))
+                .collect();
+            fields::choice(ui, "Material", &mut chosen, &options);
+            self.material = Some(chosen);
+        } else {
+            ui.label(format!("Material: {}", name(chosen)));
+        }
+        let session = &document.session;
+        let textures = &mut self.textures;
+        let edit = material::show(ui, layout, chosen, session, textures, &mut self.ask)?;
+        Ok(edit.map(|edit| (chosen, edit)))
     }
 }
 

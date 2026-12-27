@@ -2,14 +2,16 @@
 
 #![allow(dead_code, reason = "each test program uses some of these")]
 
+use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, Node};
 use lytkit_editor::Editor;
-use lytkit_editor::host::{Host, OpenedFile, Replies, Reply, Save, write};
+use lytkit_editor::host::{Host, OpenedFile, Replies, Reply, Save, Wanted, export, write};
 use lytkit_session::{NewPane, Session};
 use lytkit_testkit::fixtures;
 
@@ -20,6 +22,8 @@ pub(crate) struct FakeHost {
     pub(crate) open: Vec<Reply>,
     /// The places that the user chooses to save to, in order. `None` cancels.
     pub(crate) places: Vec<Option<PathBuf>>,
+    /// The image that the user chooses, if any.
+    pub(crate) image: Option<Vec<u8>>,
 }
 
 impl Host for FakeHost {
@@ -38,6 +42,24 @@ impl Host for FakeHost {
             save.file.path = Some(place);
         }
         replies.send(write(save));
+    }
+
+    fn import(&mut self, wanted: Wanted, replies: Replies) {
+        if let Some(data) = &self.image {
+            let file = OpenedFile {
+                name: "image.png".into(),
+                path: None,
+                data: data.clone(),
+            };
+            replies.send(Reply::Imported(file, wanted));
+        }
+    }
+
+    fn export(&mut self, file: OpenedFile, replies: Replies) {
+        if let Some(place) = self.places.remove(0) {
+            assert_eq!(place.file_name().unwrap().to_str(), Some(&*file.name));
+            replies.send(export(place, &file.data));
+        }
     }
 }
 
@@ -81,6 +103,47 @@ pub(crate) fn run(harness: &mut Harness<'_, Editor>) {
         assert!(start.elapsed() < Duration::from_secs(20), "no picture");
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// A folder of its own for each test, removed at the end.
+pub(crate) struct Folder(pub(crate) PathBuf);
+
+impl Folder {
+    pub(crate) fn new(test: &str) -> Folder {
+        let name = format!("lytkit-editor-{}-{test}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir(&folder).unwrap();
+        Folder(folder)
+    }
+
+    pub(crate) fn file(&self, name: &str, data: &[u8]) -> PathBuf {
+        let path = self.0.join(name);
+        fs::write(&path, data).unwrap();
+        path
+    }
+
+    pub(crate) fn names(&self) -> Vec<String> {
+        let files = fs::read_dir(&self.0).unwrap();
+        let names = files.map(|f| f.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<String> = names.collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The field with a name, and not the text beside it.
+pub(crate) fn field<'a>(harness: &'a Harness<'_, Editor>, label: &'a str) -> Node<'a> {
+    let fields = harness.get_all_by_label(label);
+    let mut fields = fields.filter(|n| n.accesskit_node().role() != Role::Label);
+    let field = fields.next().unwrap_or_else(|| panic!("no field {label}"));
+    assert!(fields.next().is_none(), "several fields {label}");
+    field
 }
 
 /// An editor that has opened one archive through the start page.

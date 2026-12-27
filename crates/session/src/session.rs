@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use lytkit_archive::Darc;
 use lytkit_build::{Archive, FileSize};
-use lytkit_format::{Animation, Layout};
+use lytkit_format::{Animation, Layout, Texture};
 
 use crate::change::encode;
 use crate::files::Stored;
@@ -124,6 +124,14 @@ impl Session {
             Content::Animation(animation) => Ok(animation),
             _ => Err(Error::Refused(format!("`{path}` is not an animation"))),
         }
+    }
+
+    /// The current contents of a texture.
+    pub fn texture(&self, path: &str) -> Result<Texture, Error> {
+        Texture::read(&self.bytes(path)?).map_err(|error| Error::File {
+            path: path.into(),
+            error,
+        })
     }
 
     /// The current files.

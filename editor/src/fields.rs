@@ -3,7 +3,8 @@
 use eframe::egui::{self, Color32, DragValue, Response, TextEdit};
 use lytkit_format::Rgba;
 
-fn name(response: &Response, label: &str) {
+/// Names a field for screen readers and tests.
+pub(crate) fn name(response: &Response, label: &str) {
     let context = &response.ctx;
     context.accesskit_node_builder(response.id, |node| node.set_label(label));
 }

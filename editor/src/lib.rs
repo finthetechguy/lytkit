@@ -9,7 +9,9 @@ mod document;
 mod drag;
 mod fields;
 pub mod host;
+mod material;
 mod properties;
+mod textures;
 mod tree;
 mod worker;
 

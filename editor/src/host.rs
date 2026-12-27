@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui;
+use lytkit_format::TextureFormat;
 
 /// A file that was opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,11 +36,29 @@ pub struct Ticket {
     pub(crate) state: u64,
 }
 
+/// What a chosen file is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wanted {
+    /// A PNG image that replaces a texture.
+    Texture {
+        /// Counts the opened archives, to find the one that the texture is in.
+        document: u64,
+        /// The path of the texture.
+        path: String,
+        /// The new format, if it changes.
+        format: Option<TextureFormat>,
+    },
+}
+
 /// The answer to a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
     /// An archive to edit.
     Opened(OpenedFile),
+    /// A file for another purpose.
+    Imported(OpenedFile, Wanted),
+    /// A file that is not the archive was written. Holds its name.
+    Exported(String),
     /// An archive was written.
     Saved(OpenedFile, Ticket),
     /// Nothing was written, since the file on disk is not the expected one.
@@ -79,6 +98,12 @@ pub trait Host {
 
     /// Writes an archive, and lets the user choose where if it has no path.
     fn save(&mut self, save: Save, replies: Replies);
+
+    /// Lets the user choose a file for another purpose.
+    fn import(&mut self, wanted: Wanted, replies: Replies);
+
+    /// Lets the user choose where to write a file that is not the archive.
+    fn export(&mut self, file: OpenedFile, replies: Replies);
 }
 
 /// The dialogs of the desktop or the browser.
@@ -90,21 +115,34 @@ impl Host for SystemHost {
         // The dialog has to be made on the main thread, but not waited for there.
         let dialog = rfd::AsyncFileDialog::new()
             .add_filter("Layout archives", ARCHIVES)
-            .add_filter("All files", &["*"])
-            .pick_file();
+            .add_filter("All files", &["*"]);
+        pick(dialog, replies, Reply::Opened);
+    }
+
+    fn import(&mut self, wanted: Wanted, replies: Replies) {
+        let dialog = match wanted {
+            Wanted::Texture { .. } => {
+                rfd::AsyncFileDialog::new().add_filter("PNG images", &["png"])
+            }
+        };
+        pick(dialog, replies, |file| Reply::Imported(file, wanted));
+    }
+
+    fn export(&mut self, file: OpenedFile, replies: Replies) {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_file_name(&file.name)
+            .save_file();
         run(async move {
-            let Some(file) = dialog.await else {
+            let Some(target) = dialog.await else {
                 return;
             };
-            let name = file.file_name();
             #[cfg(not(target_arch = "wasm32"))]
-            replies.send(read(file.path().to_path_buf(), name));
+            replies.send(export(target.path().to_path_buf(), &file.data));
             #[cfg(target_arch = "wasm32")]
-            replies.send(Reply::Opened(OpenedFile {
-                name,
-                path: None,
-                data: file.read().await,
-            }));
+            replies.send(match target.write(&file.data).await {
+                Ok(()) => Reply::Exported(file.name),
+                Err(error) => Reply::Failed(format!("{}: {error}", file.name)),
+            });
         });
     }
 
@@ -137,6 +175,30 @@ impl Host for SystemHost {
             });
         });
     }
+}
+
+/// Shows a dialog to choose a file, and sends the reply for that file.
+fn pick(
+    dialog: rfd::AsyncFileDialog,
+    replies: Replies,
+    reply: impl FnOnce(OpenedFile) -> Reply + Send + 'static,
+) {
+    let dialog = dialog.pick_file();
+    run(async move {
+        let Some(file) = dialog.await else {
+            return;
+        };
+        let name = file.file_name();
+        #[cfg(not(target_arch = "wasm32"))]
+        let opened = read_file(file.path().to_path_buf(), name);
+        #[cfg(target_arch = "wasm32")]
+        let opened = Ok(OpenedFile {
+            name,
+            path: None,
+            data: file.read().await,
+        });
+        replies.send(opened.map_or_else(Reply::Failed, reply));
+    });
 }
 
 const ARCHIVES: &[&str] = &["arc", "darc", "bin", "lz", "szs", "sarc", "lyarc", "pack"];
@@ -174,12 +236,29 @@ pub(crate) fn read_dropped(file: egui::DroppedFileHandle, replies: Replies) {
 /// Reads an archive from disk.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read(path: PathBuf, name: String) -> Reply {
+    read_file(path, name).map_or_else(Reply::Failed, Reply::Opened)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_file(path: PathBuf, name: String) -> Result<OpenedFile, String> {
     match std::fs::read(&path) {
-        Ok(data) => Reply::Opened(OpenedFile {
+        Ok(data) => Ok(OpenedFile {
             name,
             path: Some(path),
             data,
         }),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
+/// Writes a file that is not the archive.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn export(path: PathBuf, data: &[u8]) -> Reply {
+    match replace(&path, data) {
+        Ok(()) => {
+            let name = path.file_name().unwrap_or_default();
+            Reply::Exported(name.to_string_lossy().into_owned())
+        }
         Err(error) => Reply::Failed(format!("{}: {error}", path.display())),
     }
 }

@@ -12,43 +12,11 @@ use eframe::egui::{self, Key, Modifiers, ViewportCommand, ViewportEvent, Viewpor
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use lytkit_editor::Editor;
-use lytkit_editor::host::{Host, OpenedFile, Replies, Reply, Save, read, write};
+use lytkit_editor::host::{Host, OpenedFile, Replies, Reply, Save, Wanted, read, write};
 use lytkit_session::Session;
 use lytkit_testkit::fixtures;
 
 const SAVE_AS: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
-
-/// A folder of its own for each test, removed at the end.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new(test: &str) -> Folder {
-        let name = format!("lytkit-editor-{}-{test}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
-        fs::create_dir(&folder).unwrap();
-        Folder(folder)
-    }
-
-    fn file(&self, name: &str, data: &[u8]) -> PathBuf {
-        let path = self.0.join(name);
-        fs::write(&path, data).unwrap();
-        path
-    }
-
-    fn names(&self) -> Vec<String> {
-        let files = fs::read_dir(&self.0).unwrap();
-        let names = files.map(|f| f.unwrap().file_name().into_string().unwrap());
-        let mut names: Vec<String> = names.collect();
-        names.sort();
-        names
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn load(path: &Path) -> Reply {
     let name = path.file_name().unwrap().to_str().unwrap();
@@ -60,6 +28,7 @@ fn open_path(path: &Path, places: Vec<Option<PathBuf>>) -> Harness<'static, Edit
     let mut harness = start_with(FakeHost {
         open: vec![load(path)],
         places,
+        ..FakeHost::default()
     });
     click(&mut harness, "Open archive");
     harness
@@ -240,6 +209,7 @@ fn opening_asks_before_changes_are_lost() {
     let mut harness = start_with(FakeHost {
         open: vec![load(&first), load(&second), load(&second), load(&first)],
         places: Vec::new(),
+        ..FakeHost::default()
     });
     let name = |h: &Harness<'_, Editor>| h.state().document().unwrap().name.clone();
     press(&mut harness, Modifiers::COMMAND, Key::O);
@@ -351,6 +321,10 @@ impl Host for SlowHost {
     fn save(&mut self, save: Save, replies: Replies) {
         self.1.borrow_mut().push((save, replies));
     }
+
+    fn import(&mut self, _: Wanted, _: Replies) {}
+
+    fn export(&mut self, _: OpenedFile, _: Replies) {}
 }
 
 #[test]

@@ -5,12 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use lytkit_convert::{decode_png, format_name, loses_colour, pixel_format, replace_bclim};
 use lytkit_format::animation::{AnimBlock, AnimTarget};
 use lytkit_format::layout::{
-    Block, CafeGroupNode, CafePane, CafeText, GroupNode, Material, OwnedControl, OwnedPart, Pane,
-    PaneKind, PaneNode, Picture, TextBox,
+    Block, CafeGroupNode, CafePane, CafeText, Filter, GroupNode, Material, OwnedControl, OwnedPart,
+    Pane, PaneKind, PaneNode, Picture, TexCoordGen, TexMap, TexSrt, TextBox, Wrap,
 };
-use lytkit_format::{
-    Animation, FixedName, Flavor, Layout, Rgba, Texture, TextureFormat, Vec2, Vec3,
-};
+use lytkit_format::{Animation, FixedName, Flavor, Layout, Rgba, TextureFormat, Vec2, Vec3};
 
 use crate::{Change, Error, FileKind, Session};
 
@@ -219,6 +217,63 @@ impl Session {
         })
     }
 
+    /// Makes a texture map of a material show the texture file with the name `texture`.
+    ///
+    /// Adds the first texture map to a material that has none.
+    pub fn set_texture(
+        &mut self,
+        path: &str,
+        material: usize,
+        map: usize,
+        texture: &str,
+    ) -> Result<(), Error> {
+        let files = self.files();
+        let in_archive = files.iter().any(|(path, kind)| {
+            *kind == FileKind::Texture && path.rsplit('/').next() == Some(texture)
+        });
+        self.edit(path, "Change texture", |layout| {
+            let index = match layout.textures().iter().position(|t| t == texture) {
+                Some(index) => index as u16,
+                None if in_archive => layout.add_texture(texture)?,
+                None => return Err(Error::Refused(format!("no texture `{texture}`"))),
+            };
+            let materials = layout.materials_mut();
+            let Some(changed) = materials.and_then(|m| m.get_mut(material)) else {
+                return Err(Error::Refused(format!("no material {material}")));
+            };
+            if let Some(map) = changed.tex_maps.get_mut(map) {
+                map.texture = index;
+                return Ok(());
+            }
+            if map > 0 || !changed.tex_maps.is_empty() {
+                return Err(Error::Refused(format!("the material has no texture {map}")));
+            }
+            changed.tex_maps.push(TexMap {
+                texture: index,
+                wrap_s: Wrap::Clamp,
+                wrap_t: Wrap::Clamp,
+                min_filter: Filter::Linear,
+                mag_filter: Filter::Linear,
+                high_bits: [0; 2],
+            });
+            changed.tex_srts = vec![TexSrt::IDENTITY];
+            changed.tex_coord_gens = vec![TexCoordGen {
+                kind: 0,
+                source: 0,
+                reserved: [0; 2],
+            }];
+            // Wii U files have one more word for each generator.
+            let extra = layout.cafe_materials_mut().map(|m| &mut m.extra);
+            if let Some(extra) = extra.and_then(|e| e.get_mut(material)) {
+                extra.generator_data = vec![0];
+            }
+            if let Some(root) = layout.root_pane_mut() {
+                add_tex_coords(root, material);
+            }
+            Ok(())
+        })
+    }
+
     /// Replaces a texture with a PNG image, in its own format when `format` is `None`.
     ///
     /// Returns a warning if the format cannot hold the colour of the image.
@@ -228,12 +283,9 @@ impl Session {
         png: &[u8],
         format: Option<TextureFormat>,
     ) -> Result<Option<String>, Error> {
+        let original = self.texture(path)?;
         self.change("Replace texture", |change| {
             let old = change.bytes(path)?;
-            let original = Texture::read(&old).map_err(|error| Error::File {
-                path: path.into(),
-                error,
-            })?;
             let target = format.unwrap_or_else(|| pixel_format(&original));
             let refused = |e: lytkit_convert::Error| Error::Refused(e.to_string());
             let image = decode_png(png).map_err(refused)?;
@@ -243,6 +295,28 @@ impl Session {
                 format!("`{target}` has no colour, so the colour of the image is lost")
             }))
         })
+    }
+}
+
+// Gives the panes with a material the texture coordinates of a whole texture, if they have none.
+fn add_tex_coords(node: &mut PaneNode, material: usize) {
+    let sets = match node.pane.kind.content_mut() {
+        PaneKind::Picture(p) if usize::from(p.material) == material => Some(&mut p.tex_coords),
+        PaneKind::Window(w) if usize::from(w.content.material) == material => {
+            Some(&mut w.content.tex_coords)
+        }
+        _ => None,
+    };
+    if let Some(sets) = sets.filter(|sets| sets.is_empty()) {
+        sets.push(lytkit_format::TexCoords {
+            top_left: Vec2::new(0.0, 0.0),
+            top_right: Vec2::new(1.0, 0.0),
+            bottom_left: Vec2::new(0.0, 1.0),
+            bottom_right: Vec2::new(1.0, 1.0),
+        });
+    }
+    for child in &mut node.children {
+        add_tex_coords(child, material);
     }
 }
 
