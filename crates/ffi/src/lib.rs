@@ -1233,9 +1233,10 @@ pub unsafe extern "C" fn lytkit_stage_render(
     run(|| {
         // SAFETY: the caller gives a live stage, and readable `options` or null.
         let (s, options) = unsafe { (exclusive(stage)?, options.as_ref()) };
-        let options = options
-            .copied()
-            .unwrap_or_else(|| lytkit_render_options_default());
+        let options = match options {
+            Some(options) => *options,
+            None => lytkit_render_options_default(),
+        };
         if pixels.is_null() {
             return Err(null());
         }
