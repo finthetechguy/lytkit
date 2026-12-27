@@ -39,8 +39,58 @@ pub enum FontBlock {
     Widths(WidthBlock),
     /// `CMAP`.
     Map(CharMap),
+    /// A Wii U `FINF`.
+    CafeInfo(CafeFontInfo),
+    /// A Wii U `TGLP`.
+    CafeGlyphs(CafeGlyphSheets),
     /// A block with no typed model.
     Raw(RawSection),
+}
+
+/// A Wii U `FINF` block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CafeFontInfo {
+    /// The shared fields, with the line feed limited to 255.
+    pub info: FontInfo,
+    /// Distance between lines, used unless `info.line_feed` was changed.
+    pub line_feed: u16,
+}
+
+/// A Wii U `TGLP` block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CafeGlyphSheets {
+    /// The shared fields, with the baseline limited to 255.
+    pub sheets: GlyphSheets,
+    /// Baseline position inside a cell, used unless `sheets.baseline` was changed.
+    pub baseline: u16,
+    /// Sheet alignment in bytes.
+    pub alignment: u16,
+}
+
+fn narrow(v: u16) -> u8 {
+    u8::try_from(v).unwrap_or(u8::MAX)
+}
+
+fn widen(short: u8, full: u16) -> u16 {
+    if narrow(full) == short {
+        full
+    } else {
+        short.into()
+    }
+}
+
+impl CafeFontInfo {
+    /// Distance between lines.
+    pub fn line_feed(&self) -> u16 {
+        widen(self.info.line_feed, self.line_feed)
+    }
+}
+
+impl CafeGlyphSheets {
+    /// Baseline position inside a cell.
+    pub fn baseline(&self) -> u16 {
+        widen(self.sheets.baseline, self.baseline)
+    }
 }
 
 /// Horizontal metrics of a glyph.
@@ -76,7 +126,7 @@ pub struct FontInfo {
     /// Font type.
     pub font_type: u8,
     /// Distance between lines.
-    pub line_feed: u16,
+    pub line_feed: u8,
     /// Glyph index to draw for characters the font does not have.
     pub alter_char_index: u16,
     /// Metrics for glyphs with no entry in a width block.
@@ -96,16 +146,14 @@ pub struct FontInfo {
 }
 
 /// The `TGLP` block: glyph cells laid out in a grid on one or more sheets.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GlyphSheets {
-    /// Wii U sheet alignment, absent on 3DS.
-    pub cafe_alignment: Option<u16>,
     /// Width of a glyph cell.
     pub cell_width: u8,
     /// Height of a glyph cell.
     pub cell_height: u8,
     /// Baseline position inside a cell.
-    pub baseline: u16,
+    pub baseline: u8,
     /// Widest glyph.
     pub max_char_width: u8,
     /// Size of one sheet in bytes.
@@ -194,6 +242,12 @@ impl Font {
         for s in &sections {
             let mut r = s.reader();
             let block = match &s.magic {
+                b"FINF" if r.cafe.is_some() => {
+                    FontBlock::CafeInfo(read_cafe_info(&mut r).context("FINF")?)
+                }
+                b"TGLP" if r.cafe.is_some() => {
+                    FontBlock::CafeGlyphs(read_cafe_glyphs(s, pointer_base).context("TGLP")?)
+                }
                 b"FINF" => FontBlock::Info(read_info(&mut r).context("FINF")?),
                 b"TGLP" => FontBlock::Glyphs(read_glyphs(s, pointer_base).context("TGLP")?),
                 b"CWDH" => FontBlock::Widths(read_widths(&mut r).context("CWDH")?),
@@ -219,8 +273,8 @@ impl Font {
         for (i, block) in self.blocks.iter().enumerate() {
             let start = w.pos();
             let magic = match block {
-                FontBlock::Info(_) => *b"FINF",
-                FontBlock::Glyphs(_) => *b"TGLP",
+                FontBlock::Info(_) | FontBlock::CafeInfo(_) => *b"FINF",
+                FontBlock::Glyphs(_) | FontBlock::CafeGlyphs(_) => *b"TGLP",
                 FontBlock::Widths(_) => *b"CWDH",
                 FontBlock::Map(_) => *b"CMAP",
                 FontBlock::Raw(s) => s.magic,
@@ -229,10 +283,18 @@ impl Font {
             let size = w.reserve_u32();
             let body = w.pos();
             match block {
-                FontBlock::Info(v) => info_slots.push(write_info(&mut w, v)?),
+                FontBlock::Info(v) => info_slots.push(write_info(&mut w, v, None)?),
+                FontBlock::CafeInfo(v) => {
+                    info_slots.push(write_info(&mut w, &v.info, Some(v.line_feed()))?);
+                }
                 FontBlock::Glyphs(v) => {
                     firsts[0].get_or_insert(body);
-                    write_glyphs(&mut w, v, self.pointer_base).context(("block", i))?;
+                    write_glyphs(&mut w, v, None, self.pointer_base).context(("block", i))?;
+                }
+                FontBlock::CafeGlyphs(v) => {
+                    firsts[0].get_or_insert(body);
+                    write_glyphs(&mut w, &v.sheets, Some(v), self.pointer_base)
+                        .context(("block", i))?;
                 }
                 FontBlock::Widths(v) => {
                     firsts[1].get_or_insert(body);
@@ -275,6 +337,7 @@ impl Font {
     pub fn info(&self) -> Option<&FontInfo> {
         self.blocks.iter().find_map(|b| match b {
             FontBlock::Info(v) => Some(v),
+            FontBlock::CafeInfo(v) => Some(&v.info),
             _ => None,
         })
     }
@@ -283,6 +346,33 @@ impl Font {
     pub fn glyphs(&self) -> Option<&GlyphSheets> {
         self.blocks.iter().find_map(|b| match b {
             FontBlock::Glyphs(v) => Some(v),
+            FontBlock::CafeGlyphs(v) => Some(&v.sheets),
+            _ => None,
+        })
+    }
+
+    /// Distance between lines, at full width for Wii U fonts.
+    pub fn line_feed(&self) -> Option<u16> {
+        self.blocks.iter().find_map(|b| match b {
+            FontBlock::Info(v) => Some(v.line_feed.into()),
+            FontBlock::CafeInfo(v) => Some(v.line_feed()),
+            _ => None,
+        })
+    }
+
+    /// Baseline position inside a glyph cell, at full width for Wii U fonts.
+    pub fn baseline(&self) -> Option<u16> {
+        self.blocks.iter().find_map(|b| match b {
+            FontBlock::Glyphs(v) => Some(v.baseline.into()),
+            FontBlock::CafeGlyphs(v) => Some(v.baseline()),
+            _ => None,
+        })
+    }
+
+    /// The Wii U `TGLP` block.
+    pub fn cafe_glyphs(&self) -> Option<&CafeGlyphSheets> {
+        self.blocks.iter().find_map(|b| match b {
+            FontBlock::CafeGlyphs(v) => Some(v),
             _ => None,
         })
     }
@@ -336,32 +426,36 @@ fn find_pointer_base(sections: &[SectionRef<'_>]) -> Result<u32> {
     Ok(pointer.wrapping_sub(body))
 }
 
-fn read_info(r: &mut Reader<'_>) -> Result<FontInfo> {
+fn read_cafe_info(r: &mut Reader<'_>) -> Result<CafeFontInfo> {
     let font_type = r.u8()?;
-    if r.cafe.is_some() {
-        let height = r.u8()?;
-        let width = r.u8()?;
-        let ascent = r.u8()?;
-        let reserved = 0;
-        let line_feed = r.u16()?;
-        let alter_char_index = r.u16()?;
-        let default_width = CharWidth::read(r)?;
-        let encoding = r.u8()?;
-        r.skip(12)?;
-        return Ok(FontInfo {
+    let height = r.u8()?;
+    let width = r.u8()?;
+    let ascent = r.u8()?;
+    let line_feed = r.u16()?;
+    let alter_char_index = r.u16()?;
+    let default_width = CharWidth::read(r)?;
+    let encoding = r.u8()?;
+    r.skip(12)?;
+    Ok(CafeFontInfo {
+        info: FontInfo {
             font_type,
-            height,
-            width,
-            ascent,
-            reserved,
-            line_feed,
+            line_feed: narrow(line_feed),
             alter_char_index,
             default_width,
             encoding,
+            height,
+            width,
+            ascent,
+            reserved: 0,
             extra: r.rest().to_vec(),
-        });
-    }
-    let line_feed = u16::from(r.u8()?);
+        },
+        line_feed,
+    })
+}
+
+fn read_info(r: &mut Reader<'_>) -> Result<FontInfo> {
+    let font_type = r.u8()?;
+    let line_feed = r.u8()?;
     let alter_char_index = r.u16()?;
     let default_width = CharWidth::read(r)?;
     let encoding = r.u8()?;
@@ -380,39 +474,90 @@ fn read_info(r: &mut Reader<'_>) -> Result<FontInfo> {
     })
 }
 
-fn write_info(w: &mut Writer, v: &FontInfo) -> Result<[Slot; 3]> {
+fn check_console(w: &Writer, cafe: bool) -> Result<()> {
+    if w.cafe.is_some() != cafe {
+        return Err(Error::invalid(
+            "font block does not match the header",
+            w.pos(),
+        ));
+    }
+    Ok(())
+}
+
+fn write_info(w: &mut Writer, v: &FontInfo, line_feed: Option<u16>) -> Result<[Slot; 3]> {
+    check_console(w, line_feed.is_some())?;
     w.u8(v.font_type);
-    if w.cafe.is_some() {
+    if let Some(line_feed) = line_feed {
         w.bytes(&[v.height, v.width, v.ascent]);
-        w.u16(v.line_feed);
+        w.u16(line_feed);
     } else {
-        w.u8(u8::try_from(v.line_feed)
-            .map_err(|_| Error::invalid("line feed exceeds byte range", w.pos()))?);
+        w.u8(v.line_feed);
     }
     w.u16(v.alter_char_index);
     v.default_width.write(w);
     w.u8(v.encoding);
     let slots = [w.reserve_u32(), w.reserve_u32(), w.reserve_u32()];
-    if w.cafe.is_none() {
+    if line_feed.is_none() {
         w.bytes(&[v.height, v.width, v.ascent, v.reserved]);
     }
     w.bytes(&v.extra);
     Ok(slots)
 }
 
-fn read_glyphs(s: &SectionRef<'_>, base: u32) -> Result<GlyphSheets> {
+fn read_cafe_glyphs(s: &SectionRef<'_>, base: u32) -> Result<CafeGlyphSheets> {
     let mut r = s.reader();
     let cell_width = r.u8()?;
     let cell_height = r.u8()?;
-    let (baseline, max_char_width, sheet_size, sheet_count) = if r.cafe.is_some() {
-        let count = r.u8()?;
-        let max = r.u8()?;
-        let size = r.u32()?;
-        let baseline = r.u16()?;
-        (baseline, max, size, u16::from(count))
-    } else {
-        (u16::from(r.u8()?), r.u8()?, r.u32()?, r.u16()?)
+    let sheet_count = r.u8()?;
+    let max_char_width = r.u8()?;
+    let sheet_size = r.u32()?;
+    let baseline = r.u16()?;
+    let sheets = GlyphSheets {
+        cell_width,
+        cell_height,
+        baseline: narrow(baseline),
+        max_char_width,
+        sheet_size,
+        sheet_count: sheet_count.into(),
+        ..Default::default()
     };
+    let (sheets, pointer) = read_sheets(&mut r, s, base, sheets)?;
+    let len = (sheet_size as usize).checked_mul(usize::from(sheet_count));
+    if len != Some(sheets.data.len()) {
+        return Err(r.invalid_at(4, "invalid sheet size"));
+    }
+    Ok(CafeGlyphSheets {
+        sheets,
+        baseline,
+        alignment: if pointer.is_multiple_of(8192) {
+            8192
+        } else {
+            128
+        },
+    })
+}
+
+fn read_glyphs(s: &SectionRef<'_>, base: u32) -> Result<GlyphSheets> {
+    let mut r = s.reader();
+    let sheets = GlyphSheets {
+        cell_width: r.u8()?,
+        cell_height: r.u8()?,
+        baseline: r.u8()?,
+        max_char_width: r.u8()?,
+        sheet_size: r.u32()?,
+        sheet_count: r.u16()?,
+        ..Default::default()
+    };
+    Ok(read_sheets(&mut r, s, base, sheets)?.0)
+}
+
+// Reads the fields both consoles share, and returns the file offset of the sheets too.
+fn read_sheets(
+    r: &mut Reader<'_>,
+    s: &SectionRef<'_>,
+    base: u32,
+    start: GlyphSheets,
+) -> Result<(GlyphSheets, usize)> {
     let sheet_format = r.u16()?;
     let columns = r.u16()?;
     let rows = r.u16()?;
@@ -426,48 +571,34 @@ fn read_glyphs(s: &SectionRef<'_>, base: u32) -> Result<GlyphSheets> {
     else {
         return Err(r.invalid_at(pointer_at, "sheet pointer is outside the block"));
     };
-    let data = r.slice(at, r.len().saturating_sub(at))?.to_vec();
-    let cafe_alignment = if r.cafe.is_some() {
-        let len = (sheet_size as usize).checked_mul(usize::from(sheet_count));
-        if len != Some(data.len()) {
-            return Err(r.invalid_at(4, "invalid sheet size"));
-        }
-        Some(if pointer.is_multiple_of(8192) {
-            8192
-        } else {
-            128
-        })
-    } else {
-        None
-    };
-    Ok(GlyphSheets {
-        cafe_alignment,
-        cell_width,
-        cell_height,
-        baseline,
-        max_char_width,
-        sheet_size,
-        sheet_count,
+    let sheets = GlyphSheets {
         sheet_format,
         columns,
         rows,
         sheet_width,
         sheet_height,
-        data,
-    })
+        data: r.slice(at, r.len().saturating_sub(at))?.to_vec(),
+        ..start
+    };
+    Ok((sheets, pointer))
 }
 
-fn write_glyphs(w: &mut Writer, v: &GlyphSheets, base: u32) -> Result<()> {
+fn write_glyphs(
+    w: &mut Writer,
+    v: &GlyphSheets,
+    cafe: Option<&CafeGlyphSheets>,
+    base: u32,
+) -> Result<()> {
+    check_console(w, cafe.is_some())?;
     w.u8(v.cell_width);
     w.u8(v.cell_height);
-    if w.cafe.is_some() {
+    if let Some(c) = cafe {
         w.u8(u8::try_from(v.sheet_count).map_err(|_| Error::invalid("too many sheets", w.pos()))?);
         w.u8(v.max_char_width);
         w.u32(v.sheet_size);
-        w.u16(v.baseline);
+        w.u16(c.baseline());
     } else {
-        w.u8(u8::try_from(v.baseline)
-            .map_err(|_| Error::invalid("baseline exceeds byte range", w.pos()))?);
+        w.u8(v.baseline);
         w.u8(v.max_char_width);
         w.u32(v.sheet_size);
         w.u16(v.sheet_count);
@@ -478,7 +609,7 @@ fn write_glyphs(w: &mut Writer, v: &GlyphSheets, base: u32) -> Result<()> {
     w.u16(v.sheet_width);
     w.u16(v.sheet_height);
     let pointer = w.reserve_u32();
-    w.align(if v.cafe_alignment == Some(8192) {
+    w.align(if cafe.is_some_and(|c| c.alignment == 8192) {
         8192
     } else {
         SHEET_ALIGN
@@ -626,7 +757,6 @@ mod tests {
                     extra: vec![],
                 }),
                 FontBlock::Glyphs(GlyphSheets {
-                    cafe_alignment: None,
                     cell_width: 15,
                     cell_height: 17,
                     baseline: 13,

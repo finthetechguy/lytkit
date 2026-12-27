@@ -42,6 +42,13 @@ impl<const N: usize> FixedName<N> {
         name.0[..width].copy_from_slice(r.bytes(width)?);
         Ok(name)
     }
+    // Keeps the first bytes that fit.
+    pub(crate) fn resize<const M: usize>(&self) -> FixedName<M> {
+        let mut out = FixedName([0; M]);
+        let len = N.min(M);
+        out.0[..len].copy_from_slice(&self.0[..len]);
+        out
+    }
     pub(crate) fn write_width(&self, w: &mut Writer, width: usize) -> Result<()> {
         if self.0[width..].iter().any(|&x| x != 0) {
             return Err(Error::invalid("name exceeds field width", w.pos()));
@@ -57,6 +64,23 @@ impl<const N: usize> FixedName<N> {
     /// Writes the field.
     pub fn write(&self, w: &mut Writer) {
         w.bytes(&self.0);
+    }
+}
+
+// The full name behind a shortened one, or the shortened name if it was edited.
+pub(crate) fn full_name<const N: usize, const M: usize>(
+    short: &FixedName<N>,
+    names: &[FixedName<M>],
+    index: usize,
+) -> Option<FixedName<M>> {
+    if let Some(name) = names.get(index).filter(|n| n.resize() == *short) {
+        return Some(*name);
+    }
+    let mut found = names.iter().filter(|n| n.resize() == *short);
+    match (found.next(), found.next()) {
+        (None, _) => Some(short.resize()),
+        (Some(name), None) => Some(*name),
+        _ => None,
     }
 }
 

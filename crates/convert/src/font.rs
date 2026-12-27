@@ -58,8 +58,8 @@ pub fn font_to_pngs(font: &Font) -> Result<FontExport, Error> {
             need: end,
             have: glyphs.data.len(),
         })?;
-        let image = if glyphs.cafe_alignment.is_some() {
-            lytkit_texture::gx2::decode_sheet(data, glyphs, i)?
+        let image = if let Some(cafe) = font.cafe_glyphs() {
+            lytkit_texture::gx2::decode_sheet(data, cafe, i)?
         } else {
             decode(data, width, height, gpu_format(glyphs.sheet_format))?
         };

@@ -83,7 +83,7 @@ fn layout(l: &Layout) -> Value {
         "width": info.map(|i| i.width),
         "height": info.map(|i| i.height),
         "panes": l.panes().count(),
-        "groups": l.root_group().map_or(0, |g| g.iter().count()),
+        "groups": l.group_names().len(),
         "materials": l.materials().len(),
         "textures": l.textures(),
         "fonts": l.fonts(),
@@ -98,7 +98,7 @@ fn animation(a: &Animation) -> Value {
         "name": tag.map(|t| t.name.as_str()),
         "start_frame": tag.map(|t| t.start_frame),
         "end_frame": tag.map(|t| t.end_frame),
-        "groups": tag.map_or(Vec::new(), |t| t.groups.iter().map(|g| g.name.to_string()).collect()),
+        "groups": a.group_names(),
         "frame_size": info.map(|i| i.frame_size),
         "loop": info.map(|i| i.is_loop()),
         "entries": info.map_or(0, |i| i.entries.len()),
@@ -125,7 +125,7 @@ fn font(f: &Font) -> Value {
         .count();
     json!({
         "kind": "font",
-        "line_feed": f.info().map(|i| i.line_feed),
+        "line_feed": f.line_feed(),
         "encoding": f.info().map(|i| i.encoding),
         "cell_width": f.glyphs().map(|g| g.cell_width),
         "cell_height": f.glyphs().map(|g| g.cell_height),

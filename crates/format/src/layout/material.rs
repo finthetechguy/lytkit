@@ -184,6 +184,8 @@ pub struct TexCoordGen {
 }
 
 impl TexCoordGen {
+    const SIZE: usize = 4;
+
     fn read(r: &mut Reader<'_>) -> Result<Self> {
         Ok(TexCoordGen {
             kind: r.u8()?,
@@ -364,6 +366,8 @@ impl BlendMode {
 /// Extra Wii U material records.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CafeMaterial {
+    /// Full name, used unless the name of the shared material was changed.
+    pub name: FixedName<28>,
     /// Extra word per coordinate generator.
     pub generator_data: Vec<u32>,
     /// Colour mode, alpha mode and two reserved bytes per stage.
@@ -375,13 +379,21 @@ pub struct CafeMaterial {
     /// Font shadow endpoints.
     pub shadow: Option<[Rgba; 2]>,
 }
+
+/// The Wii U `mat1` section.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CafeMaterials {
+    /// The shared fields, with names cut to 20 bytes.
+    pub shared: Materials,
+    /// The Wii U records, one per shared material in the same order.
+    pub extra: Vec<CafeMaterial>,
+}
+
 /// One material.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Material {
     /// Name of the material.
-    pub name: FixedName<28>,
-    /// Wii U shader settings.
-    pub cafe: Option<CafeMaterial>,
+    pub name: FixedName<0x14>,
     /// Colour where the texture is 0.
     pub black: Rgba,
     /// Colour where the texture is 1.
@@ -408,7 +420,16 @@ pub struct Material {
     pub high_flags: u32,
 }
 
+fn limit(len: usize, max: usize, what: &'static str) -> Result<u32> {
+    if len > max {
+        Err(Error::invalid(what, 0))
+    } else {
+        Ok(len as u32)
+    }
+}
+
 const FIXED_SIZE: usize = 0x34;
+const CAFE_FIXED_SIZE: usize = 0x28;
 const KNOWN_FLAGS: u32 = 0x1fff;
 
 impl Material {
@@ -461,8 +482,17 @@ impl Material {
 
     /// Reads one material.
     pub fn read(r: &mut Reader<'_>) -> Result<Self> {
-        let mut cafe = r.cafe.map(|_| CafeMaterial::default());
-        let name = FixedName::read_width(r, if cafe.is_some() { 28 } else { 20 })?;
+        Self::read_parts(r, None)
+    }
+
+    // Fills `cafe` and leaves out the TEV fields when the material is a Wii U one.
+    fn read_parts(r: &mut Reader<'_>, mut cafe: Option<&mut CafeMaterial>) -> Result<Self> {
+        let name = if let Some(c) = &mut cafe {
+            c.name = FixedName::read(r)?;
+            c.name.resize()
+        } else {
+            FixedName::read(r)?
+        };
         let black = Rgba::read(r)?;
         let white = Rgba::read(r)?;
         let mut tev_constants = [Rgba::default(); 5];
@@ -476,20 +506,22 @@ impl Material {
         let bit = |shift: u32| flags >> shift & 1 != 0;
         let tex_maps = read_list(r, count(0, 3), TexMap::SIZE, TexMap::read).context("tex_map")?;
         let tex_srts = read_list(r, count(2, 3), TexSrt::SIZE, TexSrt::read).context("tex_srt")?;
-        let mut tex_coord_gens = Vec::new();
-        for _ in 0..count(4, 3) {
-            tex_coord_gens.push(TexCoordGen::read(r).context("tex_coord_gen")?);
-            if let Some(c) = &mut cafe {
+        let (tex_coord_gens, tev_stages) = if let Some(c) = &mut cafe {
+            let mut gens = Vec::new();
+            for _ in 0..count(4, 3) {
+                gens.push(TexCoordGen::read(r).context("tex_coord_gen")?);
                 c.generator_data.push(r.u32()?);
             }
-        }
-        let tev_stages = if let Some(c) = &mut cafe {
             for _ in 0..count(6, 7) {
                 c.stages.push(r.array()?);
             }
-            Vec::new()
+            (gens, Vec::new())
         } else {
-            read_list(r, count(6, 7), TevStage::SIZE, TevStage::read).context("tev")?
+            (
+                read_list(r, count(4, 3), TexCoordGen::SIZE, TexCoordGen::read)
+                    .context("tex_coord_gen")?,
+                read_list(r, count(6, 7), TevStage::SIZE, TevStage::read).context("tev")?,
+            )
         };
         let alpha_compare = bit(9)
             .then(|| AlphaCompare::read(r))
@@ -503,7 +535,7 @@ impl Material {
             .then(|| BlendMode::read(r))
             .transpose()
             .context("blend_alpha")?;
-        if let Some(c) = &mut cafe {
+        if let Some(c) = cafe {
             if bit(14) {
                 c.indirect = Some([r.f32()?, r.f32()?, r.f32()?]);
             }
@@ -516,7 +548,6 @@ impl Material {
             }
         }
         Ok(Material {
-            cafe,
             name,
             black,
             white,
@@ -535,24 +566,10 @@ impl Material {
 
     /// The flags word, built from the parts the material holds.
     pub fn flags(&self) -> Result<u32> {
-        let limit = |len: usize, max: usize, what: &'static str| {
-            if len > max {
-                Err(Error::invalid(what, 0))
-            } else {
-                Ok(len as u32)
-            }
-        };
-        let (stages, high) = if let Some(c) = &self.cafe {
-            (
-                c.stages.len(),
-                (self.high_flags & !0x3c000)
-                    | u32::from(c.indirect.is_some()) << 14
-                    | limit(c.projections.len(), 3, "too many projections")? << 15
-                    | u32::from(c.shadow.is_some()) << 17,
-            )
-        } else {
-            (self.tev_stages.len(), self.high_flags)
-        };
+        self.flags_with(self.tev_stages.len(), self.high_flags)
+    }
+
+    fn flags_with(&self, stages: usize, high_flags: u32) -> Result<u32> {
         Ok(limit(self.tex_maps.len(), 3, "more than 3 texture maps")?
             | limit(self.tex_srts.len(), 3, "more than 3 texture transforms")? << 2
             | limit(
@@ -565,36 +582,63 @@ impl Material {
             | u32::from(self.blend.is_some()) << 10
             | u32::from(self.texture_only) << 11
             | u32::from(self.blend_alpha.is_some()) << 12
-            | high & !KNOWN_FLAGS)
+            | high_flags & !KNOWN_FLAGS)
     }
 
     /// Writes one material.
     pub fn write(&self, w: &mut Writer) -> Result<()> {
         let flags = self.flags().map_err(|e| e.shifted(w.pos()))?;
-        self.name
-            .write_width(w, if self.cafe.is_some() { 28 } else { 20 })?;
+        self.name.write(w);
         self.black.write(w);
         self.white.write(w);
-        if self.cafe.is_none() {
-            for c in &self.tev_constants {
-                c.write(w);
-            }
+        for c in &self.tev_constants {
+            c.write(w);
         }
         w.u32(flags);
+        self.write_parts(w, None);
+        Ok(())
+    }
+
+    fn write_cafe(&self, w: &mut Writer, name: FixedName<28>, c: &CafeMaterial) -> Result<()> {
+        let high = (self.high_flags & !0x3c000)
+            | u32::from(c.indirect.is_some()) << 14
+            | limit(c.projections.len(), 3, "too many projections")? << 15
+            | u32::from(c.shadow.is_some()) << 17;
+        let flags = self
+            .flags_with(c.stages.len(), high)
+            .map_err(|e| e.shifted(w.pos()))?;
+        name.write(w);
+        self.black.write(w);
+        self.white.write(w);
+        w.u32(flags);
+        self.write_parts(w, Some(c));
+        for x in c.indirect.into_iter().flatten() {
+            w.f32(x);
+        }
+        for (record, flags) in &c.projections {
+            record.iter().for_each(|&x| w.f32(x));
+            w.u32(*flags);
+        }
+        for color in c.shadow.into_iter().flatten() {
+            color.write(w);
+        }
+        Ok(())
+    }
+
+    fn write_parts(&self, w: &mut Writer, cafe: Option<&CafeMaterial>) {
         self.tex_maps.iter().for_each(|v| v.write(w));
         self.tex_srts.iter().for_each(|v| v.write(w));
         for (i, g) in self.tex_coord_gens.iter().enumerate() {
             g.write(w);
-            if let Some(c) = &self.cafe {
+            if let Some(c) = cafe {
                 w.u32(c.generator_data.get(i).copied().unwrap_or_default());
             }
         }
-        if let Some(c) = &self.cafe {
-            for stage in &c.stages {
-                w.bytes(stage);
-            }
+        if let Some(c) = cafe {
+            c.stages.iter().for_each(|v| w.bytes(v));
+        } else {
+            self.tev_stages.iter().for_each(|v| v.write(w));
         }
-        self.tev_stages.iter().for_each(|v| v.write(w));
         if let Some(v) = &self.alpha_compare {
             v.write(w);
         }
@@ -604,25 +648,6 @@ impl Material {
         if let Some(v) = &self.blend_alpha {
             v.write(w);
         }
-        if let Some(c) = &self.cafe {
-            if let Some(t) = c.indirect {
-                for x in t {
-                    w.f32(x);
-                }
-            }
-            for (t, flags) in &c.projections {
-                for &x in t {
-                    w.f32(x);
-                }
-                w.u32(*flags);
-            }
-            if let Some(colors) = c.shadow {
-                for color in colors {
-                    color.write(w);
-                }
-            }
-        }
-        Ok(())
     }
 }
 
@@ -642,26 +667,7 @@ impl Materials {
 
     /// Reads the section body.
     pub fn read(r: &mut Reader<'_>) -> Result<Self> {
-        let count = usize::from(r.u16()?);
-        let reserved = r.u16()?;
-        let table = r.pos();
-        let count = r.check_count(count, 4)?;
-        let mut materials = Vec::with_capacity(count);
-        for i in 0..count {
-            let offset = r.peek_u32(table + i * 4).context(("Material", i))? as usize;
-            let Some(at) = offset.checked_sub(SECTION_HEADER_SIZE) else {
-                return Err(r.invalid_at(
-                    table + i * 4,
-                    "material offset is inside the section header",
-                ))
-                .context(("Material", i));
-            };
-            let mut m = r.at(at).context(("Material", i))?;
-            if m.remaining() < if m.cafe.is_some() { 40 } else { FIXED_SIZE } {
-                return Err(m.invalid_at(at, "material is cut short")).context(("Material", i));
-            }
-            materials.push(Material::read(&mut m).context(("Material", i))?);
-        }
+        let (materials, reserved) = read_table(r, FIXED_SIZE, Material::read)?;
         Ok(Materials {
             materials,
             reserved,
@@ -670,18 +676,98 @@ impl Materials {
 
     /// Writes the section body.
     pub fn write(&self, w: &mut Writer) -> Result<()> {
-        let count = u16::try_from(self.materials.len())
-            .map_err(|_| Error::invalid("too many materials", w.pos()))?;
-        let start = w.pos();
-        w.u16(count);
-        w.u16(self.reserved);
-        let slots: Vec<_> = self.materials.iter().map(|_| w.reserve_u32()).collect();
-        for (i, (slot, m)) in slots.into_iter().zip(&self.materials).enumerate() {
-            w.patch_usize(slot, w.pos() - start + SECTION_HEADER_SIZE)?;
-            m.write(w).context(("Material", i))?;
-        }
-        Ok(())
+        write_table(w, self, |w, _, m| m.write(w))
     }
+}
+
+impl CafeMaterials {
+    /// Reads the section body.
+    pub fn read(r: &mut Reader<'_>) -> Result<Self> {
+        let mut extra = Vec::new();
+        let (materials, reserved) = read_table(r, CAFE_FIXED_SIZE, |m| {
+            let mut cafe = CafeMaterial::default();
+            let material = Material::read_parts(m, Some(&mut cafe))?;
+            extra.push(cafe);
+            Ok(material)
+        })?;
+        Ok(CafeMaterials {
+            shared: Materials {
+                materials,
+                reserved,
+            },
+            extra,
+        })
+    }
+
+    /// Writes the section body.
+    pub fn write(&self, w: &mut Writer) -> Result<()> {
+        if self.extra.len() != self.shared.materials.len() {
+            return Err(Error::invalid(
+                "each Wii U material needs one extra record",
+                w.pos(),
+            ));
+        }
+        write_table(w, &self.shared, |w, i, m| {
+            m.write_cafe(w, self.name(i), &self.extra[i])
+        })
+    }
+
+    /// The full name of a material, or an empty name past the end.
+    pub fn name(&self, index: usize) -> FixedName<28> {
+        let Some(short) = self.shared.materials.get(index).map(|m| m.name) else {
+            return FixedName::default();
+        };
+        match self.extra.get(index) {
+            Some(c) if c.name.resize() == short => c.name,
+            _ => short.resize(),
+        }
+    }
+}
+
+fn read_table(
+    r: &mut Reader<'_>,
+    fixed_size: usize,
+    mut read: impl FnMut(&mut Reader<'_>) -> Result<Material>,
+) -> Result<(Vec<Material>, u16)> {
+    let count = usize::from(r.u16()?);
+    let reserved = r.u16()?;
+    let table = r.pos();
+    let count = r.check_count(count, 4)?;
+    let mut materials = Vec::with_capacity(count);
+    for i in 0..count {
+        let offset = r.peek_u32(table + i * 4).context(("Material", i))? as usize;
+        let Some(at) = offset.checked_sub(SECTION_HEADER_SIZE) else {
+            return Err(r.invalid_at(
+                table + i * 4,
+                "material offset is inside the section header",
+            ))
+            .context(("Material", i));
+        };
+        let mut m = r.at(at).context(("Material", i))?;
+        if m.remaining() < fixed_size {
+            return Err(m.invalid_at(at, "material is cut short")).context(("Material", i));
+        }
+        materials.push(read(&mut m).context(("Material", i))?);
+    }
+    Ok((materials, reserved))
+}
+
+fn write_table(
+    w: &mut Writer,
+    list: &Materials,
+    write: impl Fn(&mut Writer, usize, &Material) -> Result<()>,
+) -> Result<()> {
+    let count = u16::try_from(list.materials.len())
+        .map_err(|_| Error::invalid("too many materials", w.pos()))?;
+    let start = w.pos();
+    w.u16(count);
+    w.u16(list.reserved);
+    let slots: Vec<_> = list.materials.iter().map(|_| w.reserve_u32()).collect();
+    for (i, (slot, m)) in slots.into_iter().zip(&list.materials).enumerate() {
+        w.patch_usize(slot, w.pos() - start + SECTION_HEADER_SIZE)?;
+        write(w, i, m).context(("Material", i))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -704,7 +790,6 @@ mod tests {
             blend: None,
             blend_alpha: None,
             texture_only: false,
-            cafe: None,
             high_flags: 0,
         };
         let full = Material {
@@ -742,7 +827,6 @@ mod tests {
             blend: Some(BlendMode::DEFAULT),
             blend_alpha: Some(BlendMode::DEFAULT),
             texture_only: true,
-            cafe: None,
             high_flags: 0x8000_0000,
             ..plain.clone()
         };

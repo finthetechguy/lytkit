@@ -4,7 +4,7 @@
 //! header. In the section list, a pane is followed by its optional user data (`usd1`), then its children
 //! between `pas1` and `pae1`.
 
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 
 use crate::error::{Context, Error, Result};
 use crate::layout::user_data::UserData;
@@ -38,8 +38,6 @@ pub fn is_pane(magic: &[u8; 4]) -> bool {
 /// A pane: the shared header and the data of its kind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pane {
-    /// Wii U pane user bytes.
-    pub cafe_data: [u8; 8],
     /// Bit 0 visible, bit 1 children take this pane's alpha, bit 2 adjusts to the screen.
     pub flags: u8,
     /// Which point of the pane sits at its position: x is `origin % 3`, y is `origin / 3`.
@@ -87,6 +85,19 @@ pub enum PaneKind {
         /// Bytes after the header.
         body: Vec<u8>,
     },
+    /// A Wii U pane of one of the other kinds.
+    Cafe(Box<CafePane>),
+}
+
+/// The kind of a Wii U pane and the fields only Wii U panes have.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CafePane {
+    /// Pane user bytes.
+    pub user: [u8; 8],
+    /// Any kind other than [`PaneKind::Cafe`].
+    pub kind: PaneKind,
+    /// Extra settings of a text box.
+    pub text: Option<CafeText>,
 }
 
 impl PaneKind {
@@ -99,6 +110,30 @@ impl PaneKind {
             PaneKind::Window(_) => *b"wnd1",
             PaneKind::Bounding { .. } => *b"bnd1",
             PaneKind::Part { .. } => *b"prt1",
+            PaneKind::Cafe(c) => c.kind.magic(),
+        }
+    }
+
+    /// The kind itself, without the Wii U wrapper.
+    pub fn content(&self) -> &PaneKind {
+        match self {
+            PaneKind::Cafe(c) => c.kind.content(),
+            kind => kind,
+        }
+    }
+
+    pub(super) fn into_content(self) -> PaneKind {
+        match self {
+            PaneKind::Cafe(c) => c.kind.into_content(),
+            kind => kind,
+        }
+    }
+
+    /// The kind itself for changing, without the Wii U wrapper.
+    pub fn content_mut(&mut self) -> &mut PaneKind {
+        match self {
+            PaneKind::Cafe(c) => c.kind.content_mut(),
+            kind => kind,
         }
     }
 }
@@ -133,8 +168,6 @@ impl Picture {
 /// Data of a text box.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextBox {
-    /// Wii U text settings.
-    pub cafe: Option<CafeText>,
     /// Size in bytes of the text buffer the box gets at run time.
     pub buffer_size: u16,
     /// Index of the material.
@@ -359,7 +392,7 @@ impl Pane {
 
     /// Sets corner colours on a picture or window pane.
     pub fn set_vertex_colors(&mut self, colors: VertexColors) -> Result<()> {
-        match &mut self.kind {
+        match self.kind.content_mut() {
             PaneKind::Picture(p) => p.set_vertex_colors(colors),
             PaneKind::Window(w) => w.content.set_vertex_colors(colors),
             _ => return Err(Error::invalid("pane does not have vertex colours", 0)),
@@ -369,7 +402,7 @@ impl Pane {
 
     /// Sets the text on a text box pane.
     pub fn set_text(&mut self, text: &str) -> Result<()> {
-        match &mut self.kind {
+        match self.kind.content_mut() {
             PaneKind::Text(t) => t.set_text(text),
             _ => Err(Error::invalid("pane is not a text box", 0)),
         }
@@ -377,7 +410,7 @@ impl Pane {
 
     /// Sets the font index on a text box pane.
     pub fn set_font(&mut self, font: u16) -> Result<()> {
-        match &mut self.kind {
+        match self.kind.content_mut() {
             PaneKind::Text(t) => {
                 t.set_font(font);
                 Ok(())
@@ -388,7 +421,7 @@ impl Pane {
 
     /// Returns the picture data if this is a picture pane.
     pub fn as_picture(&self) -> Option<&Picture> {
-        match &self.kind {
+        match self.kind.content() {
             PaneKind::Picture(p) => Some(p),
             _ => None,
         }
@@ -396,7 +429,7 @@ impl Pane {
 
     /// Returns the picture data for changing if this is a picture pane.
     pub fn as_picture_mut(&mut self) -> Option<&mut Picture> {
-        match &mut self.kind {
+        match self.kind.content_mut() {
             PaneKind::Picture(p) => Some(p),
             _ => None,
         }
@@ -404,7 +437,7 @@ impl Pane {
 
     /// Returns the text box data if this is a text box pane.
     pub fn as_text(&self) -> Option<&TextBox> {
-        match &self.kind {
+        match self.kind.content() {
             PaneKind::Text(t) => Some(t),
             _ => None,
         }
@@ -412,7 +445,7 @@ impl Pane {
 
     /// Returns the text box data for changing if this is a text box pane.
     pub fn as_text_mut(&mut self) -> Option<&mut TextBox> {
-        match &mut self.kind {
+        match self.kind.content_mut() {
             PaneKind::Text(t) => Some(t),
             _ => None,
         }
@@ -420,7 +453,7 @@ impl Pane {
 
     /// Returns the window data if this is a window pane.
     pub fn as_window(&self) -> Option<&Window> {
-        match &self.kind {
+        match self.kind.content() {
             PaneKind::Window(w) => Some(w),
             _ => None,
         }
@@ -428,7 +461,7 @@ impl Pane {
 
     /// Returns the window data for changing if this is a window pane.
     pub fn as_window_mut(&mut self) -> Option<&mut Window> {
-        match &mut self.kind {
+        match self.kind.content_mut() {
             PaneKind::Window(w) => Some(w),
             _ => None,
         }
@@ -444,7 +477,8 @@ impl Pane {
         let alpha = r.u8()?;
         let mag_flags = r.u8()?;
         let name = FixedName::read(r)?;
-        let cafe_data = if r.cafe.is_some() { r.array()? } else { [0; 8] };
+        let user = r.cafe.map(|_| r.array()).transpose()?;
+        let mut text = None;
         let translate = Vec3::read(r)?;
         let rotate = Vec3::read(r)?;
         let scale = Vec2::read(r)?;
@@ -460,12 +494,15 @@ impl Pane {
                 body: r.rest().to_vec(),
             },
             b"pic1" => PaneKind::Picture(read_picture(r).context("pic1")?),
-            b"txt1" => PaneKind::Text(read_text(r).context("txt1")?),
+            b"txt1" => PaneKind::Text(read_text(r, &mut text).context("txt1")?),
             b"wnd1" => PaneKind::Window(read_window(r).context("wnd1")?),
             _ => return Err(r.invalid_at(0, "not a pane section")),
         };
+        let kind = match user {
+            Some(user) => PaneKind::Cafe(Box::new(CafePane { user, kind, text })),
+            None => kind,
+        };
         Ok(Pane {
-            cafe_data,
             flags,
             origin,
             alpha,
@@ -482,24 +519,35 @@ impl Pane {
     /// Writes the pane section body.
     pub fn write(&self, w: &mut Writer) -> Result<()> {
         let start = w.pos();
+        let cafe = match &self.kind {
+            PaneKind::Cafe(c) => Some(c),
+            _ => None,
+        };
+        if cafe.is_some() && w.cafe.is_none() {
+            return Err(Error::invalid(
+                "Wii U pane in a layout of another console",
+                start,
+            ));
+        }
         w.u8(self.flags);
         w.u8(self.origin);
         w.u8(self.alpha);
         w.u8(self.mag_flags);
         self.name.write(w);
         if w.cafe.is_some() {
-            w.bytes(&self.cafe_data);
+            w.bytes(&cafe.map_or([0; 8], |c| c.user));
         }
         self.translate.write(w);
         self.rotate.write(w);
         self.scale.write(w);
         self.size.write(w);
-        match &self.kind {
+        match self.kind.content() {
             PaneKind::Null { extra } | PaneKind::Bounding { extra } => w.bytes(extra),
             PaneKind::Part { body } => w.bytes(body),
             PaneKind::Picture(p) => write_picture(w, p)?,
-            PaneKind::Text(t) => write_text(w, t, start)?,
+            PaneKind::Text(t) => write_text(w, t, cafe.and_then(|c| c.text.as_ref()), start)?,
             PaneKind::Window(win) => write_window(w, win, start)?,
+            PaneKind::Cafe(_) => {}
         }
         Ok(())
     }
@@ -539,7 +587,7 @@ fn write_picture(w: &mut Writer, p: &Picture) -> Result<()> {
     Ok(())
 }
 
-fn read_text(r: &mut Reader<'_>) -> Result<TextBox> {
+fn read_text(r: &mut Reader<'_>, cafe: &mut Option<CafeText>) -> Result<TextBox> {
     let buffer_size = r.u16()?;
     let size_at = r.pos();
     let string_size = usize::from(r.u16()?);
@@ -571,7 +619,7 @@ fn read_text(r: &mut Reader<'_>) -> Result<TextBox> {
             text.push(s.u16()?);
         }
     }
-    let cafe = if r.cafe.is_some() {
+    if r.cafe.is_some() {
         let at = string_offset
             .checked_sub(8)
             .ok_or_else(|| r.invalid_at(string_at, "invalid text offset"))?;
@@ -587,17 +635,14 @@ fn read_text(r: &mut Reader<'_>) -> Result<TextBox> {
             .to_vec();
         r.skip(string_size)?;
         r.skip(string_size % 4)?;
-        Some(CafeText {
+        *cafe = Some(CafeText {
             has_id,
             italic,
             settings,
             suffix: r.rest().to_vec(),
-        })
-    } else {
-        None
-    };
+        });
+    }
     Ok(TextBox {
-        cafe,
         buffer_size,
         material,
         font,
@@ -614,7 +659,7 @@ fn read_text(r: &mut Reader<'_>) -> Result<TextBox> {
     })
 }
 
-fn write_text(w: &mut Writer, t: &TextBox, start: usize) -> Result<()> {
+fn write_text(w: &mut Writer, t: &TextBox, cafe: Option<&CafeText>, start: usize) -> Result<()> {
     let size =
         u16::try_from(t.text.len() * 2).map_err(|_| Error::invalid("text is too long", w.pos()))?;
     w.u16(t.buffer_size);
@@ -625,10 +670,10 @@ fn write_text(w: &mut Writer, t: &TextBox, start: usize) -> Result<()> {
     w.u8(t.alignment);
     w.u8(t.flags);
     w.u8(t.reserved);
-    if w.cafe.is_some() != t.cafe.is_some() {
+    if w.cafe.is_some() != cafe.is_some() {
         return Err(Error::invalid("text settings do not match layout", start));
     }
-    if let Some(c) = &t.cafe {
+    if let Some(c) = cafe {
         w.f32(c.italic);
     }
     let offset = w.reserve_u32();
@@ -637,7 +682,7 @@ fn write_text(w: &mut Writer, t: &TextBox, start: usize) -> Result<()> {
     t.font_size.write(w);
     w.f32(t.char_space);
     w.f32(t.line_space);
-    if let Some(c) = &t.cafe {
+    if let Some(c) = cafe {
         let id = if c.has_id {
             w.pos() - start + 8 + 4 + c.settings.len() + usize::from(size).next_multiple_of(4)
         } else {
@@ -652,7 +697,7 @@ fn write_text(w: &mut Writer, t: &TextBox, start: usize) -> Result<()> {
     for &u in &t.text {
         w.u16(u);
     }
-    if let Some(c) = &t.cafe {
+    if let Some(c) = cafe {
         w.align(4);
         w.bytes(&c.suffix);
     }
@@ -871,7 +916,6 @@ mod tests {
 
     fn pane(name: &str, kind: PaneKind) -> Pane {
         Pane {
-            cafe_data: [0; 8],
             flags: 1,
             origin: 4,
             alpha: 255,
@@ -896,7 +940,6 @@ mod tests {
 
     fn sample() -> PaneNode {
         let mut text = TextBox {
-            cafe: None,
             buffer_size: 4,
             material: 1,
             font: 0,

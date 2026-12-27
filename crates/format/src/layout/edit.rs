@@ -4,9 +4,10 @@ use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use crate::common::Flavor;
 use crate::error::{Error, Result};
-use crate::layout::group::{Group, GroupNode};
-use crate::layout::material::{Material, Materials};
+use crate::layout::group::{CafeGroupNode, Group, GroupNode};
+use crate::layout::material::{CafeMaterial, CafeMaterials, Material, Materials};
 use crate::layout::names::NameList;
 use crate::layout::pane::{PaneKind, PaneNode};
 use crate::layout::{Block, Layout};
@@ -101,7 +102,8 @@ impl Layout {
 
     /// Appends `material` and returns its index.
     pub fn add_material(&mut self, material: Material) -> Result<u16> {
-        let name = material.name.to_str();
+        let short = material.name;
+        let name = short.to_str();
         if name.is_empty() {
             return Err(Error::invalid("material name is empty", 0));
         }
@@ -111,6 +113,12 @@ impl Layout {
         let idx = self.ensure_materials_block().materials.len();
         let out = u16::try_from(idx).map_err(|_| Error::invalid("too many materials", 0))?;
         self.ensure_materials_block().materials.push(material);
+        if let Some(v) = self.cafe_materials_mut() {
+            v.extra.push(CafeMaterial {
+                name: short.resize(),
+                ..Default::default()
+            });
+        }
         Ok(out)
     }
 
@@ -130,6 +138,11 @@ impl Layout {
             }
         }
         let removed = self.ensure_materials_block().materials.remove(index);
+        if let Some(v) = self.cafe_materials_mut()
+            && index < v.extra.len()
+        {
+            v.extra.remove(index);
+        }
         if let Some(root) = self.root_pane_mut() {
             fixup_material_indices(root, target);
         }
@@ -142,8 +155,20 @@ impl Layout {
         if name.is_empty() {
             return Err(Error::invalid("group name is empty", 0));
         }
-        if self.group(&name).is_some() {
+        if self.group_names().iter().any(|n| *n == name) {
             return Err(Error::invalid("group name already exists", 0));
+        }
+        let missing = "parent group not found";
+        if let Some(root) = self.cafe_root_group_mut() {
+            let target = root
+                .find_mut(parent)
+                .ok_or_else(|| Error::invalid(missing, 0))?;
+            let node = GroupNode {
+                group,
+                children: Vec::new(),
+            };
+            target.children.push(node.into());
+            return Ok(());
         }
         let root = self
             .blocks
@@ -153,8 +178,7 @@ impl Layout {
                 _ => None,
             })
             .ok_or_else(|| Error::invalid("layout has no root group", 0))?;
-        let target = find_group_node_mut(root, parent)
-            .ok_or_else(|| Error::invalid("parent group not found", 0))?;
+        let target = find_group_node_mut(root, parent).ok_or_else(|| Error::invalid(missing, 0))?;
         target.children.push(GroupNode {
             group,
             children: Vec::new(),
@@ -162,7 +186,20 @@ impl Layout {
         Ok(())
     }
 
-    /// Removes and returns the group named `name` and its child groups.
+    /// Removes and returns the Wii U group named `name` and its child groups.
+    pub fn remove_cafe_group(&mut self, name: &str) -> Result<CafeGroupNode> {
+        let root = self
+            .cafe_root_group_mut()
+            .ok_or_else(|| Error::invalid("layout has no root group", 0))?;
+        if root.name == name {
+            return Err(Error::invalid("cannot remove root group", 0));
+        }
+        root.remove(name)
+            .ok_or_else(|| Error::invalid("group not found", 0))
+    }
+
+    /// Removes and returns the group named `name` and its child groups. Wii U layouts use
+    /// [`Layout::remove_cafe_group`].
     pub fn remove_group(&mut self, name: &str) -> Result<GroupNode> {
         let root = self
             .blocks
@@ -183,32 +220,30 @@ impl Layout {
         if pane.is_empty() {
             return Err(Error::invalid("group member name is empty", 0));
         }
-        if self.flavor() == crate::Flavor::Ctr && pane.len() > 16 {
-            return Err(Error::invalid("invalid group member name", 0));
+        if let Some(root) = self.cafe_root_group_mut() {
+            let group = root
+                .find_mut(group)
+                .ok_or_else(|| Error::invalid("group not found", 0))?;
+            return add_member(&mut group.panes, pane);
         }
-        let fixed = FixedName::<24>::new(pane)
-            .ok_or_else(|| Error::invalid("invalid group member name", 0))?;
-        let target = self
+        let group = self
             .group_mut(group)
             .ok_or_else(|| Error::invalid("group not found", 0))?;
-        if target.panes.iter().any(|p| p == pane) {
-            return Err(Error::invalid("pane is already in group", 0));
-        }
-        target.panes.push(fixed);
-        Ok(())
+        add_member(&mut group.panes, pane)
     }
 
     /// Removes a pane name from `group`, returning `true` if it was present.
     pub fn remove_group_member(&mut self, group: &str, pane: &str) -> Result<bool> {
-        let target = self
+        if let Some(root) = self.cafe_root_group_mut() {
+            let group = root
+                .find_mut(group)
+                .ok_or_else(|| Error::invalid("group not found", 0))?;
+            return Ok(remove_member(&mut group.panes, pane));
+        }
+        let group = self
             .group_mut(group)
             .ok_or_else(|| Error::invalid("group not found", 0))?;
-        if let Some(pos) = target.panes.iter().position(|p| p == pane) {
-            target.panes.remove(pos);
-            Ok(true)
-        } else {
-            Ok(false)
-        }
+        Ok(remove_member(&mut group.panes, pane))
     }
 
     /// Appends a texture name to `txl1` and returns its index.
@@ -271,7 +306,7 @@ impl Layout {
             u16::try_from(index).map_err(|_| Error::invalid("font index out of range", 0))?;
         if let Some(root) = self.root_pane() {
             for node in root.iter() {
-                if let PaneKind::Text(t) = &node.pane.kind
+                if let PaneKind::Text(t) = node.pane.kind.content()
                     && t.font == target
                 {
                     return Err(Error::invalid("font is still used by a text box", 0));
@@ -322,23 +357,44 @@ impl Layout {
     }
 
     pub(super) fn ensure_materials_block(&mut self) -> &mut Materials {
-        if !self.blocks.iter().any(|b| matches!(b, Block::Materials(_))) {
+        let is_materials = |b: &Block| matches!(b, Block::Materials(_) | Block::CafeMaterials(_));
+        if !self.blocks.iter().any(is_materials) {
+            let block = if self.flavor() == Flavor::Cafe {
+                Block::CafeMaterials(CafeMaterials::default())
+            } else {
+                Block::Materials(Materials::default())
+            };
             let at = self
                 .blocks
                 .iter()
                 .rposition(|b| matches!(b, Block::Info(_) | Block::Textures(_) | Block::Fonts(_)))
                 .map_or(0, |i| i + 1);
-            self.blocks
-                .insert(at, Block::Materials(Materials::default()));
+            self.blocks.insert(at, block);
         }
         self.blocks
             .iter_mut()
             .find_map(|b| match b {
                 Block::Materials(v) => Some(v),
+                Block::CafeMaterials(v) => Some(&mut v.shared),
                 _ => None,
             })
             .unwrap()
     }
+}
+
+fn add_member<const N: usize>(panes: &mut Vec<FixedName<N>>, pane: &str) -> Result<()> {
+    let name =
+        FixedName::new(pane).ok_or_else(|| Error::invalid("invalid group member name", 0))?;
+    if panes.contains(&name) {
+        return Err(Error::invalid("pane is already in group", 0));
+    }
+    panes.push(name);
+    Ok(())
+}
+
+fn remove_member<const N: usize>(panes: &mut Vec<FixedName<N>>, pane: &str) -> bool {
+    let found = panes.iter().position(|p| p == pane);
+    found.map(|i| panes.remove(i)).is_some()
 }
 
 fn validate_list_name(name: &str, what: &str) -> Result<()> {
@@ -397,7 +453,7 @@ fn reorder_pane_in(parent: &mut PaneNode, name: &str, new_index: usize) -> Resul
 }
 
 fn pane_uses_material(kind: &PaneKind, index: u16) -> bool {
-    match kind {
+    match kind.content() {
         PaneKind::Picture(p) => p.material == index,
         PaneKind::Text(t) => t.material == index,
         PaneKind::Window(w) => {
@@ -408,7 +464,7 @@ fn pane_uses_material(kind: &PaneKind, index: u16) -> bool {
 }
 
 fn fixup_material_indices(node: &mut PaneNode, removed: u16) {
-    match &mut node.pane.kind {
+    match node.pane.kind.content_mut() {
         PaneKind::Picture(p) => {
             if p.material > removed {
                 p.material -= 1;
@@ -437,7 +493,7 @@ fn fixup_material_indices(node: &mut PaneNode, removed: u16) {
 }
 
 fn fixup_font_indices(node: &mut PaneNode, removed: u16) {
-    if let PaneKind::Text(t) = &mut node.pane.kind
+    if let PaneKind::Text(t) = node.pane.kind.content_mut()
         && t.font > removed
     {
         t.font -= 1;

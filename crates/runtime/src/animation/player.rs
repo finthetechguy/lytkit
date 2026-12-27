@@ -129,15 +129,12 @@ impl Animation {
         let mut groups = binding.groups.clone();
         let mut whole = binding.whole_layout;
         if !whole && groups.is_empty() {
-            let named = resource
-                .tag()
-                .map(|t| t.groups.as_slice())
-                .unwrap_or_default();
+            let named = resource.group_names();
             match named
                 .iter()
-                .find(|g| layout.resource.group(&g.name.to_str()).is_some())
+                .find(|g| layout.resource.group_panes(g).is_some())
             {
-                Some(g) => groups.push(g.name.to_str().to_string()),
+                Some(g) => groups.push(g.clone()),
                 None if named.is_empty() => whole = true,
                 None => return Err(Error::NoGroup(name.to_string())),
             }
@@ -151,11 +148,10 @@ impl Animation {
             for group in &groups {
                 let g = layout
                     .resource
-                    .group(group)
+                    .group_panes(group)
                     .ok_or_else(|| Error::NoGroup(group.clone()))?;
-                for pane in &g.panes {
-                    let Some(i) = layout.panes.iter().position(|p| p.name() == pane.to_str())
-                    else {
+                for pane in &g {
+                    let Some(i) = layout.panes.iter().position(|p| p.name() == pane) else {
                         continue;
                     };
                     if binding.descendants {
@@ -188,8 +184,7 @@ impl Animation {
             .info()
             .map(|i| i.entries.as_slice())
             .unwrap_or_default();
-        for (e, entry) in entries.iter().enumerate() {
-            let entry_name = entry.name.to_str();
+        for (e, (entry, entry_name)) in entries.iter().zip(resource.entry_names()).enumerate() {
             if entry.target == AnimTarget::Material {
                 for &m in &materials {
                     if layout.materials[m].name() == entry_name {

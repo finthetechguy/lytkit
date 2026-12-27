@@ -31,27 +31,23 @@ fn address(x: usize, y: usize, n: usize, pitch: usize, s: Gx2Surface) -> usize {
 /// Decodes one Cafe font sheet with the surface layout implied by TGLP.
 pub fn decode_sheet(
     data: &[u8],
-    sheets: &lytkit_format::font::GlyphSheets,
+    glyphs: &lytkit_format::font::CafeGlyphSheets,
     index: usize,
 ) -> Result<Image, Error> {
+    let sheets = &glyphs.sheets;
     let format = match sheets.sheet_format {
         0 | 14 => 9,
         12 => 16,
         13 => 17,
         other => return Err(Error::Format(TextureFormat::Other(other.into()))),
     };
-    let alignment = sheets
-        .cafe_alignment
-        .ok_or(Error::Format(TextureFormat::Other(
-            sheets.sheet_format.into(),
-        )))?;
     let height = sheets.sheet_height;
     let mut image = decode(
         data,
         sheets.sheet_width,
         height,
         Gx2Surface {
-            alignment,
+            alignment: glyphs.alignment,
             format,
             tile_mode: 4,
             // Successive sheets rotate through the four banks.

@@ -15,7 +15,7 @@ pub const MAX_TEX_MAPS: usize = 3;
 /// The public fields start as the file has them and can be changed freely, by the host or by animations.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Material {
-    name: String,
+    pub(crate) name: String,
     index: usize,
     maps: usize,
     srts: usize,

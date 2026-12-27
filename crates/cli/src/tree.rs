@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use lytkit_archive::Compression;
-use lytkit_format::layout::{Material, PaneKind, PaneNode};
+use lytkit_format::layout::{PaneKind, PaneNode};
 use lytkit_format::{Layout, Rgba};
 use serde_json::{Value, json};
 
@@ -52,16 +52,15 @@ pub(crate) fn run(path: &Path, wanted: Option<&str>, as_json: bool) -> Result<()
     for (name, layout) in &layouts {
         let (w, h) = layout.info().map_or((0.0, 0.0), |i| (i.width, i.height));
         outln!("{name} ({w}x{h})");
-        let materials = layout.materials();
         if let Some(root) = layout.root_pane() {
-            print_pane(root, materials, 1);
+            print_pane(root, layout, 1);
         }
     }
     Ok(())
 }
 
 fn material_index(kind: &PaneKind) -> Option<u16> {
-    match kind {
+    match kind.content() {
         PaneKind::Picture(p) => Some(p.material),
         PaneKind::Text(t) => Some(t.material),
         PaneKind::Window(w) => Some(w.content.material),
@@ -69,13 +68,13 @@ fn material_index(kind: &PaneKind) -> Option<u16> {
     }
 }
 
-fn material_name(materials: &[Material], index: u16) -> String {
-    materials
-        .get(usize::from(index))
-        .map_or_else(|| format!("#{index}?"), |m| m.name.to_string())
+fn material_name(layout: &Layout, index: u16) -> String {
+    layout
+        .material_name(index.into())
+        .unwrap_or_else(|| format!("#{index}?"))
 }
 
-fn print_pane(node: &PaneNode, materials: &[Material], depth: usize) {
+fn print_pane(node: &PaneNode, layout: &Layout, depth: usize) {
     let pane = &node.pane;
     let magic = pane.kind.magic();
     let mut line = format!(
@@ -85,14 +84,14 @@ fn print_pane(node: &PaneNode, materials: &[Material], depth: usize) {
         pane.name
     );
     if let Some(i) = material_index(&pane.kind) {
-        line.push_str(&format!("  [{}]", material_name(materials, i)));
+        line.push_str(&format!("  [{}]", material_name(layout, i)));
     }
     if !pane.visible() {
         line.push_str("  (hidden)");
     }
     outln!("{line}");
     for child in &node.children {
-        print_pane(child, materials, depth + 1);
+        print_pane(child, layout, depth + 1);
     }
 }
 
@@ -100,16 +99,16 @@ fn hex(c: Rgba) -> String {
     c.to_array().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn pane_json(node: &PaneNode, materials: &[Material]) -> Value {
+fn pane_json(node: &PaneNode, layout: &Layout) -> Value {
     let pane = &node.pane;
     let mut v = json!({
         "name": pane.name.to_string(),
         "kind": String::from_utf8_lossy(&pane.kind.magic()),
         "visible": pane.visible(),
-        "children": node.children.iter().map(|c| pane_json(c, materials)).collect::<Vec<_>>(),
+        "children": node.children.iter().map(|c| pane_json(c, layout)).collect::<Vec<_>>(),
     });
     if let Some(i) = material_index(&pane.kind) {
-        v["material"] = json!(material_name(materials, i));
+        v["material"] = json!(material_name(layout, i));
     }
     v
 }
@@ -125,11 +124,11 @@ fn layout_json(name: &str, layout: &Layout) -> Value {
         "textures": layout.textures(),
         "materials": materials.iter().enumerate().map(|(i, m)| json!({
             "index": i,
-            "name": m.name.to_string(),
+            "name": layout.material_name(i),
             "malformed": false,
             "black": hex(m.black),
             "white": hex(m.white),
         })).collect::<Vec<_>>(),
-        "panes": layout.root_pane().map(|r| pane_json(r, materials)),
+        "panes": layout.root_pane().map(|r| pane_json(r, layout)),
     })
 }

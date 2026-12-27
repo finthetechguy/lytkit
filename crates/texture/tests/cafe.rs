@@ -34,14 +34,15 @@ fn narrow_bc4_digits() {
             return;
         }
         let font = lytkit_format::Font::read(data).unwrap();
-        let g = font.glyphs().unwrap();
+        let cafe = font.cafe_glyphs().unwrap();
+        let g = &cafe.sheets;
         if g.sheet_width != 64 || g.sheet_format != 12 || font.glyph_index('0'.into()).is_none() {
             return;
         }
         heights.insert(g.sheet_height);
         let sheet = &g.data[..g.sheet_size as usize];
-        let image = lytkit_texture::gx2::decode_sheet(sheet, g, 0).unwrap();
-        assert!(lytkit_texture::gx2::decode_sheet(&sheet[..sheet.len() / 2], g, 0).is_err());
+        let image = lytkit_texture::gx2::decode_sheet(sheet, cafe, 0).unwrap();
+        assert!(lytkit_texture::gx2::decode_sheet(&sheet[..sheet.len() / 2], cafe, 0).is_err());
         let columns = usize::from(g.columns);
         let w = usize::from(g.cell_width) + 1;
         let h = usize::from(g.cell_height) + 1;

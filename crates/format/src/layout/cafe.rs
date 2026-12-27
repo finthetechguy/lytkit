@@ -1,6 +1,6 @@
 //! Wii U part overrides and control bindings.
 
-use super::{Block, Layout, Pane, PaneKind};
+use super::{Block, Layout, Pane, PaneKind, material::CafeMaterial};
 use crate::{
     Endian, FixedName, Reader, Result, SectionRef, Vec2, section::read_section_ref,
     text::read_cstring,
@@ -36,7 +36,7 @@ pub struct Override<'a> {
 impl Pane {
     /// Reads the Wii U property table without copying embedded sections.
     pub fn cafe_part(&self) -> Result<Option<Part<'_>>> {
-        let PaneKind::Part { body } = &self.kind else {
+        let PaneKind::Part { body } = self.kind.content() else {
             return Ok(None);
         };
         let mut r = Reader::new(body, Endian::Big);
@@ -151,9 +151,16 @@ impl Override<'_> {
         if let Some(section) = &self.pane {
             let mut r = section.reader();
             r.cafe = Some(owner.header.version);
-            let replacement = Pane::read(section.magic, &mut r)?;
+            let mut replacement = Pane::read(section.magic, &mut r)?;
+            if let (PaneKind::Cafe(old), PaneKind::Cafe(new)) =
+                (&mut pane.kind, &mut replacement.kind)
+                && new.text.is_some()
+                && old.text.is_some()
+            {
+                old.text = new.text.take();
+            }
             // Embedded panes supply type-specific data, while the common mask selects transforms.
-            match (&mut pane.kind, replacement.kind) {
+            match (pane.kind.content_mut(), replacement.kind.into_content()) {
                 (PaneKind::Picture(old), PaneKind::Picture(mut new)) => {
                     new.material = child.part_material(owner, new.material, old.material)?;
                     *old = new;
@@ -188,8 +195,10 @@ impl Override<'_> {
         }
         if let Some(bytes) = self.common {
             let mut r = Reader::new(bytes, Endian::Big);
-            if mask & 4 != 0 {
-                pane.cafe_data = r.array()?;
+            if mask & 4 != 0
+                && let PaneKind::Cafe(c) = &mut pane.kind
+            {
+                c.user = r.array()?;
             }
             if mask & 8 != 0 {
                 pane.translate = crate::Vec3::read(&mut r.at(8)?)?;
@@ -221,9 +230,15 @@ impl Override<'_> {
 
 impl Layout {
     fn part_material(&mut self, owner: &Layout, index: u16, fallback: u16) -> Result<u16> {
-        let Some(mut material) = owner.materials().get(usize::from(index)).cloned() else {
+        let index = usize::from(index);
+        let Some(mut material) = owner.materials().get(index).cloned() else {
             return Ok(fallback);
         };
+        let extra = owner.cafe_materials().and_then(|v| v.extra.get(index));
+        let extra = extra.cloned().unwrap_or_else(|| CafeMaterial {
+            name: material.name.resize(),
+            ..Default::default()
+        });
         for map in &mut material.tex_maps {
             let Some(name) = owner.textures().get(usize::from(map.texture)) else {
                 return Ok(fallback);
@@ -233,13 +248,18 @@ impl Layout {
                 None => self.add_texture(name)?,
             };
         }
-        let materials = &mut self.ensure_materials_block().materials;
-        if let Some(i) = materials.iter().position(|m| *m == material) {
+        self.ensure_materials_block();
+        let Some(list) = self.cafe_materials_mut() else {
+            return Ok(fallback);
+        };
+        let mut pairs = list.shared.materials.iter().zip(&list.extra);
+        if let Some(i) = pairs.position(|(m, e)| *m == material && *e == extra) {
             return Ok(i as u16);
         }
-        let index = u16::try_from(materials.len())
+        let index = u16::try_from(list.shared.materials.len())
             .map_err(|_| crate::Error::invalid("too many materials", 0))?;
-        materials.push(material);
+        list.shared.materials.push(material);
+        list.extra.push(extra);
         Ok(index)
     }
 }

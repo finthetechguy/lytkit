@@ -1,7 +1,7 @@
 //! Cafe part instances, transforms and property overrides.
 
 use lytkit_archive::Sarc;
-use lytkit_format::layout::{Block, CafeMaterial, PaneKind};
+use lytkit_format::layout::{Block, CafeMaterial, CafeMaterials, PaneKind};
 use lytkit_format::{Endian, Layout as File, Rgba, Vec2, Vec3};
 use lytkit_render::{Renderer, Target};
 use lytkit_runtime::{DarcAccessor, Error, Layout, Resources};
@@ -13,10 +13,15 @@ fn picture(color: Rgba) -> File {
     file.header.endian = Endian::Big;
     file.blocks
         .retain(|b| matches!(b, Block::Info(_) | Block::Materials(_) | Block::Panes(_)));
-    let materials = file.materials_mut().unwrap();
-    materials.truncate(1);
-    materials[0].cafe = Some(CafeMaterial::default());
-    materials[0].white = color;
+    for block in &mut file.blocks {
+        if let Block::Materials(v) = block {
+            let mut shared = std::mem::take(v);
+            shared.materials.truncate(1);
+            shared.materials[0].white = color;
+            let extra = vec![CafeMaterial::default()];
+            *block = Block::CafeMaterials(CafeMaterials { shared, extra });
+        }
+    }
     let root = file.root_pane_mut().unwrap();
     root.children.truncate(1);
     root.children[0].children.clear();

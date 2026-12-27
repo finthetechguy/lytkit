@@ -8,7 +8,6 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use lytkit_format::font::GlyphSheets;
 use lytkit_format::layout::{Filter, PaneNode, Wrap};
 use lytkit_format::{Font, Rgba, TexCoords, Vec2};
 use lytkit_runtime::{Layout, Mtx34, Pane, PaneType, Resources, StereoView};
@@ -142,7 +141,7 @@ impl<'r> Renderer<'r> {
         let entry = self.cache.sheets.entry(key).or_insert_with(|| {
             let sheets = font.glyphs().map_or(Vec::new(), |g| {
                 (0..usize::from(g.sheet_count))
-                    .map(|i| decode_sheet(g, i).map(Arc::new))
+                    .map(|i| decode_sheet(font, i).map(Arc::new))
                     .collect()
             });
             (font.clone(), sheets)
@@ -206,9 +205,10 @@ impl<'r> Renderer<'r> {
         let tev = TevProgram::new(file, state, luminance);
         let mut shader = MaterialShader::new(samplers, tev, BlendState::new(file))
             .with_color_rounding(self.color_rounding);
-        shader.cafe = file
-            .cafe
-            .as_ref()
+        shader.cafe = layout
+            .resource()
+            .cafe_materials()
+            .and_then(|v| v.extra.get(index))
             .map(|c| crate::cafe::Combiner::new(c, state, file, layout));
         Some(shader)
     }
@@ -285,7 +285,7 @@ impl Draw<'_, '_> {
         let Some(material) = pane.material() else {
             return;
         };
-        let sets: Vec<TexCoords> = match self.files.get(pane.index()).map(|p| &p.kind) {
+        let sets: Vec<TexCoords> = match self.files.get(pane.index()).map(|p| p.kind.content()) {
             Some(lytkit_format::layout::PaneKind::Picture(p)) => p.tex_coords.clone(),
             _ => Vec::new(),
         };
@@ -400,7 +400,7 @@ impl Draw<'_, '_> {
 
     fn window(&mut self, pane: &Pane) {
         let Some(lytkit_format::layout::PaneKind::Window(win)) =
-            self.files.get(pane.index()).map(|p| &p.kind)
+            self.files.get(pane.index()).map(|p| p.kind.content())
         else {
             return;
         };
@@ -529,12 +529,13 @@ impl Shader for Solid {
     }
 }
 
-fn decode_sheet(glyphs: &GlyphSheets, index: usize) -> Option<TextureImage> {
+fn decode_sheet(font: &Font, index: usize) -> Option<TextureImage> {
+    let glyphs = font.glyphs()?;
     let size = glyphs.sheet_size as usize;
     let start = index.checked_mul(size)?;
     let data = glyphs.data.get(start..start.checked_add(size)?)?;
-    if glyphs.cafe_alignment.is_some() {
-        let image = lytkit_texture::gx2::decode_sheet(data, glyphs, index).ok()?;
+    if let Some(cafe) = font.cafe_glyphs() {
+        let image = lytkit_texture::gx2::decode_sheet(data, cafe, index).ok()?;
         return TextureImage::from_gx2(
             image,
             lytkit_format::TextureFormat::Other(glyphs.sheet_format.into()),
@@ -562,6 +563,7 @@ fn flatten<'a>(node: &'a PaneNode, out: &mut Vec<&'a lytkit_format::layout::Pane
 mod tests {
     use super::*;
     use crate::target::Screen;
+    use lytkit_format::font::{CafeGlyphSheets, FontBlock, GlyphSheets};
     use lytkit_runtime::DarcAccessor;
     use lytkit_testkit::fixtures;
 
@@ -665,7 +667,6 @@ mod tests {
         }
         data[start + 2..start + 8].copy_from_slice(&indices.to_le_bytes()[..6]);
         let sheets = GlyphSheets {
-            cafe_alignment: Some(8192),
             cell_width: 4,
             cell_height: 4,
             baseline: 3,
@@ -679,13 +680,19 @@ mod tests {
             sheet_height: 64,
             data,
         };
-        let image = decode_sheet(&sheets, 1).unwrap();
+        let mut font = fixtures::font();
+        font.blocks = alloc::vec![FontBlock::CafeGlyphs(CafeGlyphSheets {
+            sheets,
+            baseline: 3,
+            alignment: 8192,
+        })];
+        let image = decode_sheet(&font, 1).unwrap();
         for (i, pixel) in b"#####...##..#...".iter().enumerate() {
             let alpha = if *pixel == b'#' { 255 } else { 0 };
             assert_eq!(image.texel(i % 4, i / 4), [255, 255, 255, alpha]);
         }
-        assert_eq!(decode_sheet(&sheets, 0).unwrap().texel(0, 0)[3], 0);
-        assert!(decode_sheet(&sheets, 2).is_none());
+        assert_eq!(decode_sheet(&font, 0).unwrap().texel(0, 0)[3], 0);
+        assert!(decode_sheet(&font, 2).is_none());
     }
 
     #[test]

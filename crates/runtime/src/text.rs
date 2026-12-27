@@ -216,7 +216,7 @@ pub fn layout_text(font: &Font, text: &[u16], params: &TextParams) -> Vec<GlyphQ
     } else {
         1.0
     };
-    let line_height = f32::from(info.line_feed) * sy + params.line_space;
+    let line_height = f32::from(font.line_feed().unwrap_or_default()) * sy + params.line_space;
     let cell_height = f32::from(sheets.cell_height) * sy;
 
     // Each line keeps at least one glyph, however narrow the pane.
@@ -283,7 +283,8 @@ pub fn layout_text(font: &Font, text: &[u16], params: &TextParams) -> Vec<GlyphQ
         a => a,
     };
 
-    let ascent_offset = (f32::from(info.ascent) - f32::from(sheets.baseline)) * sy;
+    let ascent_offset =
+        (f32::from(info.ascent) - f32::from(font.baseline().unwrap_or_default())) * sy;
     let sheet_w = f32::from(sheets.sheet_width);
     let sheet_h = f32::from(sheets.sheet_height);
     for (i, line) in lines.into_iter().enumerate() {

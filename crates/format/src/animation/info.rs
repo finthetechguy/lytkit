@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use crate::error::{Context, Error, Result};
 use crate::reader::Reader;
 use crate::section::SECTION_HEADER_SIZE;
-use crate::text::{FixedName, read_cstring, write_cstring};
+use crate::text::{FixedName, full_name, read_cstring, write_cstring};
 use crate::writer::Writer;
 
 /// The `pai1` section.
@@ -62,7 +62,7 @@ impl AnimTarget {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnimEntry {
     /// Name of the pane or material.
-    pub name: FixedName<28>,
+    pub name: FixedName<0x14>,
     /// Whether the name is a pane or a material.
     pub target: AnimTarget,
     /// Bytes after the target, normally zero.
@@ -240,6 +240,46 @@ pub struct HermiteKey {
     pub slope: f32,
 }
 
+/// A Wii U `pai1` section.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CafeAnimInfo {
+    /// The shared fields, with entry names cut to 20 bytes.
+    pub info: AnimInfo,
+    /// Full entry names, one per entry in the same order.
+    pub names: Vec<FixedName<28>>,
+}
+
+impl CafeAnimInfo {
+    /// Reads the section body.
+    pub fn read(r: &mut Reader<'_>) -> Result<Self> {
+        let mut names = Vec::new();
+        let info = AnimInfo::read_with(r, |e| {
+            let name: FixedName<28> = FixedName::read(e)?;
+            names.push(name);
+            Ok(name.resize())
+        })?;
+        Ok(CafeAnimInfo { info, names })
+    }
+
+    /// Writes the section body.
+    pub fn write(&self, w: &mut Writer) -> Result<()> {
+        if self.names.len() != self.info.entries.len() {
+            return Err(Error::invalid("each entry needs one full name", w.pos()));
+        }
+        self.info.write_with(w, |w, i| {
+            self.name(i)
+                .ok_or_else(|| Error::invalid("several full names match an entry", w.pos()))?
+                .write(w);
+            Ok(())
+        })
+    }
+
+    /// The full name of an entry, unless its short name was changed to one that several names share.
+    pub fn name(&self, index: usize) -> Option<FixedName<28>> {
+        full_name(&self.info.entries.get(index)?.name, &self.names, index)
+    }
+}
+
 impl AnimInfo {
     /// The section magic.
     pub const MAGIC: [u8; 4] = *b"pai1";
@@ -251,6 +291,13 @@ impl AnimInfo {
 
     /// Reads the section body.
     pub fn read(r: &mut Reader<'_>) -> Result<Self> {
+        Self::read_with(r, FixedName::read)
+    }
+
+    fn read_with(
+        r: &mut Reader<'_>,
+        mut read_name: impl FnMut(&mut Reader<'_>) -> Result<FixedName<0x14>>,
+    ) -> Result<Self> {
         let frame_size = r.u16()?;
         let looped = r.u8()?;
         let reserved = r.u8()?;
@@ -280,7 +327,7 @@ impl AnimInfo {
                 )
                 .context(("entry", i));
             };
-            entries.push(read_entry(r, at).context(("entry", i))?);
+            entries.push(read_entry(r, at, &mut read_name).context(("entry", i))?);
         }
         Ok(AnimInfo {
             frame_size,
@@ -293,6 +340,17 @@ impl AnimInfo {
 
     /// Writes the section body.
     pub fn write(&self, w: &mut Writer) -> Result<()> {
+        self.write_with(w, |w, i| {
+            self.entries[i].name.write(w);
+            Ok(())
+        })
+    }
+
+    fn write_with(
+        &self,
+        w: &mut Writer,
+        write_name: impl Fn(&mut Writer, usize) -> Result<()>,
+    ) -> Result<()> {
         let start = w.pos();
         w.u16(self.frame_size);
         w.u8(self.looped);
@@ -311,7 +369,7 @@ impl AnimInfo {
         let slots: Vec<_> = self.entries.iter().map(|_| w.reserve_u32()).collect();
         for (i, (slot, entry)) in slots.into_iter().zip(&self.entries).enumerate() {
             w.patch_usize(slot, w.pos() - start + SECTION_HEADER_SIZE)?;
-            write_entry(w, entry).context(("entry", i))?;
+            write_entry(w, entry, |w| write_name(w, i)).context(("entry", i))?;
         }
         Ok(())
     }
@@ -343,9 +401,13 @@ fn read_table<T>(
     Ok(out)
 }
 
-fn read_entry(r: &Reader<'_>, start: usize) -> Result<AnimEntry> {
+fn read_entry(
+    r: &Reader<'_>,
+    start: usize,
+    read_name: impl FnOnce(&mut Reader<'_>) -> Result<FixedName<0x14>>,
+) -> Result<AnimEntry> {
     let mut e = r.at(start)?;
-    let name = FixedName::read_width(&mut e, if r.cafe.is_some() { 28 } else { 20 })?;
+    let name = read_name(&mut e)?;
     let tag_count = usize::from(e.u8()?);
     let target = AnimTarget::from_u8(e.u8()?);
     let reserved = e.array()?;
@@ -422,10 +484,13 @@ fn read_track(r: &Reader<'_>, start: usize) -> Result<AnimTrack> {
     })
 }
 
-fn write_entry(w: &mut Writer, e: &AnimEntry) -> Result<()> {
+fn write_entry(
+    w: &mut Writer,
+    e: &AnimEntry,
+    write_name: impl FnOnce(&mut Writer) -> Result<()>,
+) -> Result<()> {
     let start = w.pos();
-    e.name
-        .write_width(w, if w.cafe.is_some() { 28 } else { 20 })?;
+    write_name(w)?;
     w.u8(count_u8(e.tags.len(), w.pos())?);
     w.u8(e.target.to_u8());
     w.bytes(&e.reserved);

@@ -4,10 +4,12 @@ mod info;
 pub(crate) mod tag;
 
 pub use info::{
-    AnimEntry, AnimInfo, AnimTagCurves, AnimTarget, AnimTrack, HermiteKey, Keys, StepKey,
+    AnimEntry, AnimInfo, AnimTagCurves, AnimTarget, AnimTrack, CafeAnimInfo, HermiteKey, Keys,
+    StepKey,
 };
-pub use tag::{AnimGroupRef, AnimTag};
+pub use tag::{AnimGroupRef, AnimTag, CafeAnimTag};
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::common::{FileHeader, FileKind, Flavor};
@@ -34,6 +36,10 @@ pub enum AnimBlock {
     Tag(AnimTag),
     /// `pai1`.
     Info(AnimInfo),
+    /// A Wii U `pat1`.
+    CafeTag(CafeAnimTag),
+    /// A Wii U `pai1`.
+    CafeInfo(CafeAnimInfo),
     /// A section with no typed model.
     Raw(RawSection),
 }
@@ -52,11 +58,13 @@ impl Animation {
         for s in &sections {
             let mut r = s.reader();
             let block = match &s.magic {
-                b"pat1" if magic == ctr || r.cafe.is_some() => {
-                    AnimBlock::Tag(AnimTag::read(&mut r).context("pat1")?)
+                b"pat1" if magic == ctr => AnimBlock::Tag(AnimTag::read(&mut r).context("pat1")?),
+                b"pai1" if magic == ctr => AnimBlock::Info(AnimInfo::read(&mut r).context("pai1")?),
+                b"pat1" if r.cafe.is_some() => {
+                    AnimBlock::CafeTag(CafeAnimTag::read(&mut r).context("pat1")?)
                 }
-                b"pai1" if magic == ctr || r.cafe.is_some() => {
-                    AnimBlock::Info(AnimInfo::read(&mut r).context("pai1")?)
+                b"pai1" if r.cafe.is_some() => {
+                    AnimBlock::CafeInfo(CafeAnimInfo::read(&mut r).context("pai1")?)
                 }
                 _ => AnimBlock::Raw(s.to_raw()),
             };
@@ -73,6 +81,8 @@ impl Animation {
             match block {
                 AnimBlock::Tag(v) => out.section(AnimTag::MAGIC, |w| v.write(w)),
                 AnimBlock::Info(v) => out.section(AnimInfo::MAGIC, |w| v.write(w)),
+                AnimBlock::CafeTag(v) => out.section(AnimTag::MAGIC, |w| v.write(w)),
+                AnimBlock::CafeInfo(v) => out.section(AnimInfo::MAGIC, |w| v.write(w)),
                 AnimBlock::Raw(v) => out.raw(v),
             }
             .context(("block", i))?;
@@ -86,6 +96,7 @@ impl Animation {
     pub fn tag(&self) -> Option<&AnimTag> {
         self.blocks.iter().find_map(|b| match b {
             AnimBlock::Tag(v) => Some(v),
+            AnimBlock::CafeTag(v) => Some(&v.tag),
             _ => None,
         })
     }
@@ -94,14 +105,53 @@ impl Animation {
     pub fn info(&self) -> Option<&AnimInfo> {
         self.blocks.iter().find_map(|b| match b {
             AnimBlock::Info(v) => Some(v),
+            AnimBlock::CafeInfo(v) => Some(&v.info),
             _ => None,
         })
+    }
+
+    /// Names of the groups the animation is for, at full length for Wii U files.
+    pub fn group_names(&self) -> Vec<String> {
+        let full = self.blocks.iter().find_map(|b| match b {
+            AnimBlock::CafeTag(v) => Some(v),
+            _ => None,
+        });
+        let groups = self.tag().map(|t| t.groups.as_slice()).unwrap_or_default();
+        groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| match full.and_then(|v| v.name(i)) {
+                Some(name) => name.to_str().into_owned(),
+                None => g.name.to_str().into_owned(),
+            })
+            .collect()
+    }
+
+    /// Names of the panes and materials that `info` animates, at full length for Wii U files.
+    pub fn entry_names(&self) -> Vec<String> {
+        let full = self.blocks.iter().find_map(|b| match b {
+            AnimBlock::CafeInfo(v) => Some(v),
+            _ => None,
+        });
+        let entries = self
+            .info()
+            .map(|i| i.entries.as_slice())
+            .unwrap_or_default();
+        entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| match full.and_then(|v| v.name(i)) {
+                Some(name) => name.to_str().into_owned(),
+                None => e.name.to_str().into_owned(),
+            })
+            .collect()
     }
 
     /// The `pai1` section for changing.
     pub fn info_mut(&mut self) -> Option<&mut AnimInfo> {
         self.blocks.iter_mut().find_map(|b| match b {
             AnimBlock::Info(v) => Some(v),
+            AnimBlock::CafeInfo(v) => Some(&mut v.info),
             _ => None,
         })
     }

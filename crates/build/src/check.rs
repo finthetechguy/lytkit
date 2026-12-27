@@ -61,13 +61,7 @@ pub fn check(darc: &Darc) -> Vec<Warning> {
                 warn(path, format!("font `{name}` is not in the archive"));
             }
             panes.extend(layout.panes().map(|p| p.pane.name.to_string()));
-            if let Some(root) = layout.root_group() {
-                let mut pending = vec![root];
-                while let Some(node) = pending.pop() {
-                    groups.insert(node.group.name.to_string());
-                    pending.extend(&node.children);
-                }
-            }
+            groups.extend(layout.group_names());
         } else if lower.ends_with(".bclan") {
             match Animation::read(&file.data) {
                 Ok(animation) => animations.push((path, animation)),

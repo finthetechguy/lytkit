@@ -114,7 +114,7 @@ pub struct Pane {
 impl Pane {
     fn new(node: &PaneNode, index: usize, parent: Option<usize>, materials: usize) -> Pane {
         let p = &node.pane;
-        let (kind, material, vertex_colors) = match &p.kind {
+        let (kind, material, vertex_colors) = match p.kind.content() {
             PaneKind::Null { .. } => (PaneType::Null, None, [Rgba::WHITE; 4]),
             PaneKind::Picture(v) => (PaneType::Picture, Some(v.material), v.vertex_colors),
             PaneKind::Text(v) => (
@@ -131,7 +131,7 @@ impl Pane {
             PaneKind::Part { .. } => (PaneType::Part, None, [Rgba::WHITE; 4]),
             _ => (PaneType::Null, None, [Rgba::WHITE; 4]),
         };
-        let frame_materials = match &p.kind {
+        let frame_materials = match p.kind.content() {
             PaneKind::Window(w) => w
                 .frames
                 .iter()
@@ -148,7 +148,7 @@ impl Pane {
             children: Vec::new(),
             material: material.map(usize::from).filter(|&m| m < materials),
             frame_materials,
-            text: match &p.kind {
+            text: match p.kind.content() {
                 PaneKind::Text(t) => Some(TextState::new(t)),
                 _ => None,
             },
@@ -421,15 +421,16 @@ impl Layout {
             .materials()
             .iter()
             .enumerate()
-            .map(|(i, m)| Material::new(m, i, textures.len()))
+            .map(|(i, m)| {
+                let mut material = Material::new(m, i, textures.len());
+                material.name = resource.material_name(i).unwrap_or_default();
+                material
+            })
             .collect();
         let mut displacement_maps = Vec::new();
-        if resource.flavor() == lytkit_format::Flavor::Cafe {
+        if let Some(list) = resource.cafe_materials() {
             displacement_maps.resize(textures.len(), false);
-            for m in resource.materials() {
-                let Some(c) = &m.cafe else {
-                    continue;
-                };
+            for (m, c) in list.shared.materials.iter().zip(&list.extra) {
                 for (i, stage) in c.stages.iter().enumerate() {
                     let count = match stage[0] {
                         9 | 11 => 1,
