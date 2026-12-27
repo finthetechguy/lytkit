@@ -1,7 +1,7 @@
 //! Single edits to the files of an archive.
 
 use lytkit_archive::Darc;
-use lytkit_convert::{decode_png, format_name, loses_colour, replace_bclim};
+use lytkit_convert::{decode_png, format_name, loses_colour, pixel_format, replace_bclim};
 use lytkit_format::{Layout, Rgba, Texture, TextureFormat};
 
 use crate::Error;
@@ -29,11 +29,11 @@ pub fn retexture(
     png: &[u8],
     format: Option<TextureFormat>,
 ) -> Result<Retextured, Error> {
-    let path = find(darc, name, ".bclim", "texture")?;
+    let path = find(darc, name, &[".bclim", ".bflim"], "texture")?;
     let mut warning = None;
     edit_file(darc, &path, |data| {
         let original = Texture::read(data).map_err(|e| e.to_string())?;
-        let target = format.unwrap_or(original.format);
+        let target = format.unwrap_or_else(|| pixel_format(&original));
         let image = decode_png(png).map_err(|e| e.to_string())?;
         if loses_colour(&image, target) {
             let target = format_name(target).unwrap_or("unknown");
@@ -74,7 +74,7 @@ pub fn recolor(
     white: Option<Color>,
     black: Option<Color>,
 ) -> Result<String, Error> {
-    let path = find(darc, layout, ".bclyt", "layout")?;
+    let path = find(darc, layout, &[".bclyt", ".bflyt"], "layout")?;
     edit_layout(darc, &path, |layout| {
         let found = layout
             .material_mut(material)
@@ -92,7 +92,7 @@ pub fn recolor(
 
 /// Sets the string of a text box pane and returns the path of the layout.
 pub fn set_text(darc: &mut Darc, layout: &str, pane: &str, text: &str) -> Result<String, Error> {
-    let path = find(darc, layout, ".bclyt", "layout")?;
+    let path = find(darc, layout, &[".bclyt", ".bflyt"], "layout")?;
     edit_layout(darc, &path, |layout| {
         layout
             .pane_mut(pane)
@@ -133,23 +133,22 @@ pub fn parse_color(s: &str) -> Result<Color, Error> {
     }
 }
 
-// The path of the file that `query` names, by full path or by file name with or without `ext`.
-fn find(darc: &Darc, query: &str, ext: &str, kind: &str) -> Result<String, Error> {
+// The path of the file that `query` names, by full path or by file name with or without one of `exts`.
+fn find(darc: &Darc, query: &str, exts: &[&str], kind: &str) -> Result<String, Error> {
     let norm = query.replace('\\', "/");
-    let with_ext = if norm.to_ascii_lowercase().ends_with(ext) {
-        norm.clone()
-    } else {
-        format!("{norm}{ext}")
+    let named = |file: &str| {
+        // A SARC file name holds the whole path.
+        let file = file.rsplit('/').next().unwrap_or(file);
+        file.eq_ignore_ascii_case(&norm)
+            || exts
+                .iter()
+                .any(|ext| file.eq_ignore_ascii_case(&format!("{norm}{ext}")))
     };
     let files = darc.files();
     files
         .iter()
         .find(|(path, _)| *path == norm)
-        .or_else(|| {
-            files.iter().find(|(_, file)| {
-                file.name.eq_ignore_ascii_case(&norm) || file.name.eq_ignore_ascii_case(&with_ext)
-            })
-        })
+        .or_else(|| files.iter().find(|(_, file)| named(&file.name)))
         .map(|(path, _)| path.clone())
         .ok_or_else(|| Error::Edit(format!("{kind} `{query}` not found")))
 }

@@ -122,3 +122,33 @@ fn blz_project_keeps_compression_after_an_edit() {
     assert_eq!(kind, Compression::Blz);
     assert_eq!(edited.file("file.bin").unwrap().data, [2; 1024]);
 }
+
+#[test]
+fn cafe_sources_compile() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("build/cafe");
+    let _ = fs::remove_dir_all(&dir);
+    let mut sarc = lytkit_archive::Sarc::new(lytkit_archive::Endian::Big);
+    let layout = fixtures::cafe_layout(0x0502_0000).write().unwrap();
+    let texture = fixtures::cafe_texture(9, 4, 5).write().unwrap();
+    sarc.add("blyt/a.bflyt", layout.clone()).unwrap();
+    sarc.add("timg/a.bflim", texture.clone()).unwrap();
+    let stored = sarc.write().unwrap();
+    let mut manifest = unpack(&stored, &dir).unwrap();
+    assert_eq!(build(&dir, Options::default()).unwrap().data, stored);
+    source(&manifest, Form::Toml);
+    let (_, png) = source(&manifest, Form::Png);
+
+    // Without the originals, every file is compiled from its source.
+    for entry in &mut manifest.entries {
+        entry.original = None;
+        entry.hash = None;
+    }
+    fs::write(dir.join("project.toml"), manifest.to_toml().unwrap()).unwrap();
+    let built = build(&dir, Options::default()).unwrap();
+    assert_eq!(built.darc.file("blyt/a.bflyt").unwrap().data, layout);
+    let new = &built.darc.file("timg/a.bflim").unwrap().data;
+    assert_eq!(
+        lytkit_convert::bclim_to_png(new).unwrap(),
+        fs::read(dir.join(png)).unwrap()
+    );
+}

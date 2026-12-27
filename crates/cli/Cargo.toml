@@ -23,6 +23,7 @@ serde_json = "1"
 
 [dev-dependencies]
 lytkit-testkit.workspace = true
+lytkit-texture.workspace = true
 
 [lints]
 workspace = true

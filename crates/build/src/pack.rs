@@ -6,7 +6,10 @@ use std::path::Path;
 
 use lytkit_archive::darc::{Dir, File, Node};
 use lytkit_archive::{Compression, Darc, Endian};
-use lytkit_convert::{format_from_name, png_to_bclim, replace_bclim, toml_to_bclan, toml_to_bclyt};
+use lytkit_convert::{
+    format_from_name, pixel_format, png_to_bclim, png_to_bflim, replace_bclim, toml_to_bclan,
+    toml_to_bclyt,
+};
 use lytkit_format::Texture;
 
 use crate::manifest::{ArchiveKind, ByteOrder, CompressionKind};
@@ -236,7 +239,8 @@ fn file_data(dir: &Path, entry: &Entry) -> Result<Vec<u8>, Error> {
     if entry.source_hash.as_deref() == Some(hash(&source).as_str())
         && let Some(data) = original()?
     {
-        let same_format = format.is_none_or(|f| Texture::read(&data).is_ok_and(|t| t.format == f));
+        let same_format =
+            format.is_none_or(|f| Texture::read(&data).is_ok_and(|t| pixel_format(&t) == f));
         if entry.form != Form::Png || same_format {
             return Ok(data);
         }
@@ -261,7 +265,11 @@ fn file_data(dir: &Path, entry: &Entry) -> Result<Vec<u8>, Error> {
             Some(data) => replace_bclim(&data, &source, format),
             None => {
                 let format = format.ok_or_else(|| fail("a new texture needs `format`".into()))?;
-                png_to_bclim(&source, format)
+                if entry.path.to_ascii_lowercase().ends_with(".bflim") {
+                    png_to_bflim(&source, format)
+                } else {
+                    png_to_bclim(&source, format)
+                }
             }
         }
         .map_err(|e| fail(e.to_string())),

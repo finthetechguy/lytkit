@@ -179,7 +179,7 @@ enum Cmd {
         #[arg(long)]
         console_rounding: bool,
     },
-    /// List, decode and encode BCLIM textures.
+    /// List, decode and encode BCLIM and BFLIM textures.
     Textures {
         #[command(subcommand)]
         command: textures::TexturesCmd,
@@ -209,7 +209,7 @@ enum Cmd {
     Recolor {
         /// A darc or SARC archive, plain or compressed.
         archive: PathBuf,
-        /// Name of the layout, with or without `.bclyt`.
+        /// Name of the layout, with or without `.bclyt` or `.bflyt`.
         layout: String,
         /// Name of the material.
         material: String,
@@ -227,7 +227,7 @@ enum Cmd {
     SetText {
         /// A darc or SARC archive, plain or compressed.
         archive: PathBuf,
-        /// Name of the layout, with or without `.bclyt`.
+        /// Name of the layout, with or without `.bclyt` or `.bflyt`.
         layout: String,
         /// Name of the text box pane.
         pane: String,

@@ -279,20 +279,22 @@ fn check_reports_broken_names() {
 }
 
 #[test]
-fn cafe_retexture_preserves_archive_on_error() {
+fn cafe_retexture() {
     let dir = fixture_dir("cafe_retexture");
     let archive = path(&dir, "textures.arc");
-    let mut texture = fixtures::texture(TextureFormat::Rgba8, 8, 8);
-    let png = lytkit_convert::bclim_to_png(&texture.write().unwrap()).unwrap();
+    let mut image = lytkit_texture::Image::new(40, 24);
+    for (i, p) in image.pixels.iter_mut().enumerate() {
+        *p = (i / 4) as u8;
+    }
+    let png = lytkit_convert::encode_png(&image).unwrap();
     fs::write(dir.join("image.png"), png).unwrap();
-    texture.header.magic = *b"FLIM";
-    texture.header.endian = lytkit_format::Endian::Big;
-    texture.format = TextureFormat::Other(0x1000_0fe4);
     let mut sarc = lytkit_archive::Sarc::new(lytkit_format::Endian::Big);
-    sarc.add("timg/a.bflim", texture.write().unwrap()).unwrap();
+    let old = fixtures::cafe_texture(14, 4, 7);
+    sarc.add("timg/a.bflim", old.write().unwrap()).unwrap();
     let bytes = sarc.write().unwrap();
     fs::write(&archive, &bytes).unwrap();
-    let spec = format!("timg/a.bflim={}", path(&dir, "image.png"));
+    let out = path(&dir, "out.arc");
+    let spec = format!("a={}", path(&dir, "image.png"));
     let patch = path(&dir, "patch.toml");
     fs::write(
         &patch,
@@ -304,13 +306,38 @@ format = "rgba8"
 "#,
     )
     .unwrap();
-    for args in [
-        vec!["retexture", &archive, &spec],
-        vec!["retexture", &archive, &spec, "--format", "rgba8"],
-        vec!["patch", &archive, "--patch", &patch, "-o", &archive],
+    for (args, format) in [
+        (vec!["retexture", &archive, &spec, "-o", &out], 14),
+        (vec!["patch", &archive, "--patch", &patch, "-o", &out], 9),
     ] {
         let (ok, _, err) = run(&args);
-        assert!(!ok && err.contains("unsupported BFLIM"), "{err}");
-        assert_eq!(fs::read(&archive).unwrap(), bytes);
+        assert!(ok, "{err}");
+        let new = lytkit_archive::Sarc::read(&fs::read(&out).unwrap()).unwrap();
+        let texture = Texture::read(&new.entries()[0].data).unwrap();
+        assert_eq!((texture.width, texture.height), (40, 24));
+        let surface = texture.gx2().unwrap();
+        assert_eq!((surface.format, surface.swizzle), (format, 7));
+        if format == 9 {
+            assert_eq!(lytkit_texture::decode_texture(&texture).unwrap(), image);
+        }
     }
+    // A format that the console does not have leaves the archive alone.
+    let (ok, _, err) = run(&["retexture", &archive, &spec, "--format", "etc1"]);
+    assert!(!ok && err.contains("unsupported BFLIM format"), "{err}");
+    assert_eq!(fs::read(&archive).unwrap(), bytes);
+
+    let loose = path(&dir, "new.bflim");
+    let image_path = path(&dir, "image.png");
+    let (ok, _, err) = run(&[
+        "textures",
+        "encode",
+        &image_path,
+        "--format",
+        "bc3",
+        "-o",
+        &loose,
+    ]);
+    assert!(ok, "{err}");
+    let texture = Texture::read(&fs::read(&loose).unwrap()).unwrap();
+    assert_eq!(texture.gx2().unwrap().format, 14);
 }
