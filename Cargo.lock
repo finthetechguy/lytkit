@@ -475,6 +475,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lytkit-session"
+version = "1.1.0"
+dependencies = [
+ "lytkit-archive",
+ "lytkit-build",
+ "lytkit-format",
+ "lytkit-testkit",
+]
+
+[[package]]
 name = "lytkit-testkit"
 version = "1.1.0"
 dependencies = [

@@ -67,6 +67,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p lytkit-format -p lytkit-archive -p lytkit-texture -p lytkit-runtime -p lytkit-render --no-default-features --target thumbv7em-none-eabihf
 
+  web-build:
+    name: web build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p lytkit-session --target wasm32-unknown-unknown
+
   coverage:
     name: coverage
     runs-on: ubuntu-latest
