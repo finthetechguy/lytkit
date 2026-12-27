@@ -101,6 +101,7 @@ dependencies = [
  "lytkit-format",
  "lytkit-render",
  "lytkit-runtime",
+ "lytkit-texture",
 ]
 
 [[package]]

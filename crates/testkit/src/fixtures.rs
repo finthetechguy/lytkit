@@ -1,18 +1,19 @@
 //! Small synthetic files made with lytkit's own writers, for tests, fuzz seeds and the CLI.
 
-use lytkit_archive::{Compression, Darc, lz11};
+use lytkit_archive::{Compression, Darc, Sarc, lz11, yaz0};
 use lytkit_format::animation::{
     AnimBlock, AnimEntry, AnimGroupRef, AnimInfo, AnimTag, AnimTagCurves, AnimTarget, AnimTrack,
-    HermiteKey, Keys, StepKey,
+    CafeAnimInfo, CafeAnimTag, HermiteKey, Keys, StepKey,
 };
 use lytkit_format::font::{
-    CharMap, CharWidth, FontBlock, FontInfo, GlyphSheets, Mapping, NO_GLYPH, WidthBlock,
+    CafeFontInfo, CafeGlyphSheets, CharMap, CharWidth, FontBlock, FontInfo, GlyphSheets, Mapping,
+    NO_GLYPH, WidthBlock,
 };
 use lytkit_format::layout::{
-    AlphaCompare, BlendMode, Block, Filter, Group, GroupNode, LayoutInfo, Material, Materials,
-    NameList, Pane, PaneKind, PaneNode, Picture, TevCombiner, TevStage, TexCoordGen, TexMap,
-    TexSrt, TextBox, UserData, UserDataEntry, UserDataValue, Window, WindowContent, WindowFrame,
-    Wrap,
+    AlphaCompare, BlendMode, Block, CafeMaterial, CafeMaterials, CafePane, CafeText, Filter, Group,
+    GroupNode, LayoutInfo, Material, Materials, NameList, Pane, PaneKind, PaneNode, Picture,
+    TevCombiner, TevStage, TexCoordGen, TexMap, TexSrt, TextBox, UserData, UserDataEntry,
+    UserDataValue, Window, WindowContent, WindowFrame, Wrap,
 };
 use lytkit_format::{
     Animation, Endian, FileHeader, FixedName, Font, Layout, RawSection, Rgba, TexCoords, Texture,
@@ -54,6 +55,55 @@ pub fn all() -> Vec<(String, Vec<u8>)> {
         "data_LZ.bin".to_string(),
         lz11::encode(&text).expect("data fixture encodes"),
     ));
+    out.extend(cafe_files());
+    out.push((
+        "data.yaz0".to_string(),
+        yaz0::encode(&text).expect("data fixture encodes"),
+    ));
+    out
+}
+
+/// Every Wii U fixture as `(file name, bytes)`, with the archives last.
+fn cafe_files() -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    for version in [0x0202_0000, 0x0502_0000] {
+        out.push((
+            format!("layout_{}.bflyt", version >> 24),
+            cafe_layout(version).write().expect("layout fixture writes"),
+        ));
+    }
+    out.push((
+        "animation.bflan".to_string(),
+        cafe_animation().write().expect("animation fixture writes"),
+    ));
+    out.push((
+        "font.bffnt".to_string(),
+        cafe_font().write().expect("font fixture writes"),
+    ));
+    for (format, tile_mode, swizzle) in CAFE_TEXTURES {
+        out.push((
+            format!("texture_{format:02}_{tile_mode}.bflim"),
+            cafe_texture(format, tile_mode, swizzle)
+                .write()
+                .expect("texture fixture writes"),
+        ));
+    }
+    let mut sarc = Sarc::new(Endian::Big);
+    // Large textures would push the archive past the 64 KiB fuzz input limit.
+    for (file, data) in out.iter().filter(|(_, data)| data.len() < 0x3000) {
+        let folder = match file.rsplit_once('.').map(|(_, e)| e) {
+            Some("bflyt") => "blyt",
+            Some("bflan") => "anim",
+            Some("bffnt") => "font",
+            _ => "timg",
+        };
+        sarc.add(&format!("{folder}/{file}"), data.clone())
+            .expect("fixture paths are unique");
+    }
+    let sarc = sarc.write().expect("archive fixture writes");
+    let packed = yaz0::encode(&sarc).expect("archive fixture encodes");
+    out.push(("archive.sarc".to_string(), sarc));
+    out.push(("archive.szs".to_string(), packed));
     out
 }
 
@@ -501,6 +551,204 @@ pub fn font() -> Font {
     }
 }
 
+/// Format, tile mode and swizzle of each Wii U texture fixture.
+const CAFE_TEXTURES: [(u8, u8, u8); 10] = [
+    (1, 2, 0),
+    (3, 4, 1),
+    (5, 4, 0),
+    (9, 2, 0),
+    (9, 4, 5),
+    (12, 4, 0),
+    (14, 4, 3),
+    (15, 2, 0),
+    (16, 4, 2),
+    (17, 4, 7),
+];
+
+fn cafe_header(magic: &[u8; 4], version: u32) -> FileHeader {
+    FileHeader {
+        endian: Endian::Big,
+        ..header(magic, version)
+    }
+}
+
+fn cafe_pane(node: &mut PaneNode) {
+    let mut kind = std::mem::replace(&mut node.pane.kind, PaneKind::Null { extra: Vec::new() });
+    if let PaneKind::Part { body } = &mut kind {
+        *body = cafe_part_body();
+    }
+    let text = matches!(kind, PaneKind::Text(_)).then(|| CafeText {
+        italic: 0.5,
+        has_id: false,
+        settings: vec![0; 28],
+        suffix: Vec::new(),
+    });
+    let user = [7; 8];
+    node.pane.kind = PaneKind::Cafe(Box::new(CafePane { user, kind, text }));
+    node.children.iter_mut().for_each(cafe_pane);
+}
+
+/// A part body with one override that has extra data and common properties.
+fn cafe_part_body() -> Vec<u8> {
+    // Offsets count from the start of the section, 84 bytes before the body.
+    const DATA: u32 = 84 + 64;
+    let mut body = Vec::new();
+    body.extend(1u32.to_be_bytes());
+    body.extend([1.0f32, 0.5].map(f32::to_be_bytes).concat());
+    body.extend(padded("P_Picture", 24));
+    body.extend([1, 0, 0, 0]);
+    body.extend([0, DATA, DATA + 16].map(u32::to_be_bytes).concat());
+    body.extend(padded("layout_2", 12));
+    body.extend(b"usd1\0\0\0\x10\0\0\0\0\0\0\0\0");
+    body.extend([3; 16]);
+    body
+}
+
+/// A control with one pane and one animation, in the form the layout version uses.
+fn cafe_control(version: u32) -> RawSection {
+    let modern = version >= 0x0500_0000;
+    let mut body = Vec::new();
+    if modern {
+        body.extend([40, 48].map(u32::to_be_bytes).concat());
+    } else {
+        body.extend(28u32.to_be_bytes());
+    }
+    body.extend([0, 1, 0, 1]);
+    if modern {
+        body.extend([0; 8]);
+    }
+    body.extend(padded("C_Button", 12));
+    if modern {
+        body.extend(padded("Button0", 8));
+    }
+    body.extend(padded("P_Picture", 24));
+    body.extend(4u32.to_be_bytes());
+    body.extend(padded("Push", 8));
+    RawSection::new(*b"cnt1", body)
+}
+
+fn padded(text: &str, len: usize) -> Vec<u8> {
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.resize(len, 0);
+    bytes
+}
+
+/// The layout fixture as a Wii U file of the given version.
+pub fn cafe_layout(version: u32) -> Layout {
+    let mut file = layout();
+    file.header = cafe_header(b"FLYT", version);
+    for block in &mut file.blocks {
+        *block = match block.clone() {
+            Block::Materials(shared) => {
+                let extra = shared.materials.iter().map(|m| CafeMaterial {
+                    name: name(&m.name.to_str()),
+                    ..Default::default()
+                });
+                Block::CafeMaterials(CafeMaterials {
+                    extra: extra.collect(),
+                    shared,
+                })
+            }
+            Block::Groups(root) => Block::CafeGroups(root.into()),
+            Block::Panes(mut root) => {
+                cafe_pane(&mut root);
+                Block::Panes(root)
+            }
+            other => other,
+        };
+    }
+    file.blocks.push(Block::Raw(cafe_control(version)));
+    file
+}
+
+/// A group name in [`cafe_animation`] that is too long for a 3DS file.
+pub const CAFE_GROUP: &str = "G_LongGroupName_00_Animated";
+/// A pane name in [`cafe_animation`] that is too long for a 3DS file.
+pub const CAFE_PANE: &str = "P_LongPaneName_00000_B";
+
+/// The animation fixture as a Wii U file with a long group name and a long pane name.
+pub fn cafe_animation() -> Animation {
+    let mut file = animation();
+    file.header = cafe_header(b"FLAN", 0x0502_0000);
+    for block in &mut file.blocks {
+        *block = match block.clone() {
+            AnimBlock::Tag(mut tag) => {
+                tag.groups[0].name = name(&CAFE_GROUP[..16]);
+                let names = vec![name(CAFE_GROUP)];
+                AnimBlock::CafeTag(CafeAnimTag { tag, names })
+            }
+            AnimBlock::Info(mut info) => {
+                info.entries[0].name = name(&CAFE_PANE[..20]);
+                for tag in info.entries.iter_mut().flat_map(|e| &mut e.tags) {
+                    tag.magic[0] = b'F';
+                }
+                let names = vec![name(CAFE_PANE), name(&info.entries[1].name.to_str())];
+                AnimBlock::CafeInfo(CafeAnimInfo { info, names })
+            }
+            other => other,
+        };
+    }
+    file
+}
+
+/// A Wii U texture of 32x32 pixels, filled with a fixed pattern.
+pub fn cafe_texture(format: u8, tile_mode: u8, swizzle: u8) -> Texture {
+    let bytes = match format {
+        0..=2 => 1,
+        3..=8 => 2,
+        9 => 4,
+        12 | 15 | 16 => 8,
+        _ => 16,
+    };
+    // Macro tiles are at least 32 units and 128 bytes wide, and 16 units high.
+    let side = if format >= 12 { 8usize } else { 32 };
+    let units = if tile_mode == 2 {
+        side.next_multiple_of(32 / bytes.min(4)) * side
+    } else {
+        side.next_multiple_of(32.max(128 / bytes)) * side.next_multiple_of(16)
+    };
+    let data: Vec<u8> = (0..units * bytes).map(|i| (i * 37 % 251) as u8).collect();
+    Texture {
+        header: cafe_header(b"FLIM", 0x0202_0000),
+        imag_size: 0x10,
+        width: 32,
+        height: 32,
+        format: TextureFormat::Other(u32::from_be_bytes([8, 0, format, tile_mode | swizzle << 5])),
+        data,
+    }
+}
+
+/// The font fixture as a Wii U file with two BC4 sheets and metrics above 255.
+pub fn cafe_font() -> Font {
+    let mut file = font();
+    file.header = cafe_header(b"FFNT", 0x0300_0000);
+    for block in &mut file.blocks {
+        *block = match block.clone() {
+            FontBlock::Info(mut info) => {
+                info.line_feed = 255;
+                FontBlock::CafeInfo(CafeFontInfo {
+                    info,
+                    line_feed: 300,
+                })
+            }
+            FontBlock::Glyphs(sheets) => FontBlock::CafeGlyphs(CafeGlyphSheets {
+                sheets: GlyphSheets {
+                    baseline: 255,
+                    sheet_size: 0x1000,
+                    sheet_count: 2,
+                    sheet_format: 12,
+                    data: (0..0x2000).map(|i| (i * 13 % 251) as u8).collect(),
+                    ..sheets
+                },
+                baseline: 270,
+                alignment: 8192,
+            }),
+            other => other,
+        };
+    }
+    file
+}
+
 // An archive laid out the way games lay theirs out: a `.` directory holding one folder per kind.
 fn archive(files: &[(String, Vec<u8>)]) -> Darc {
     let mut darc = Darc::new();
@@ -551,6 +799,40 @@ mod tests {
             darc.file("blyt/layout.bclyt").unwrap().data,
             *get("layout.bclyt")
         );
+    }
+
+    #[test]
+    fn cafe_fixtures_read_back() {
+        for (file, data) in cafe_files() {
+            let written = match file.rsplit_once('.').unwrap().1 {
+                "bflyt" => {
+                    let layout = Layout::read(&data).unwrap();
+                    let control = layout.cafe_control().unwrap().unwrap();
+                    assert_eq!(control.name, "C_Button");
+                    assert_eq!(control.panes[0].to_str(), "P_Picture");
+                    assert_eq!(control.animations, ["Push"]);
+                    let node = layout.pane("N_Part").unwrap();
+                    let part = node.pane.cafe_part().unwrap().unwrap();
+                    assert_eq!(part.layout, "layout_2");
+                    assert_eq!(part.overrides[0].common.unwrap(), [3; 16]);
+                    assert!(part.overrides[0].data.is_some());
+                    layout.write()
+                }
+                "bflan" => Animation::read(&data).unwrap().write(),
+                "bffnt" => Font::read(&data).unwrap().write(),
+                "bflim" => {
+                    let texture = Texture::read(&data).unwrap();
+                    assert!(texture.gx2().is_some(), "{file}");
+                    texture.write()
+                }
+                _ => {
+                    let sarc = Sarc::read_container(&data).unwrap();
+                    assert!(sarc.write().unwrap().len() < 0x10000, "{file}");
+                    sarc.write_container()
+                }
+            };
+            assert!(written.unwrap() == data, "{file}");
+        }
     }
 
     #[test]

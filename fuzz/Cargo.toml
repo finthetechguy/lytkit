@@ -13,6 +13,7 @@ lytkit-archive = { path = "../crates/archive" }
 lytkit-format = { path = "../crates/format" }
 lytkit-render = { path = "../crates/render" }
 lytkit-runtime = { path = "../crates/runtime" }
+lytkit-texture = { path = "../crates/texture" }
 
 # Kept out of the main workspace, since it needs a nightly toolchain.
 [workspace]
@@ -70,6 +71,27 @@ bench = false
 [[bin]]
 name = "stage"
 path = "fuzz_targets/stage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "yaz0"
+path = "fuzz_targets/yaz0.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sarc"
+path = "fuzz_targets/sarc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gx2"
+path = "fuzz_targets/gx2.rs"
 test = false
 doc = false
 bench = false

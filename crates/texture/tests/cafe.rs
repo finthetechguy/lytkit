@@ -58,3 +58,20 @@ fn narrow_bc4_digits() {
     });
     assert!(heights.contains(&512) && heights.contains(&1024));
 }
+
+#[test]
+fn cafe_fixtures_decode() {
+    for (name, data) in lytkit_testkit::fixtures::all() {
+        if name.ends_with(".bflim") {
+            let texture = lytkit_format::Texture::read(&data).unwrap();
+            let image = lytkit_texture::decode_texture(&texture).unwrap();
+            assert_eq!((image.width, image.height), (32, 32), "{name}");
+        }
+    }
+    let font = lytkit_testkit::fixtures::cafe_font();
+    let glyphs = font.cafe_glyphs().unwrap();
+    let size = glyphs.sheets.sheet_size as usize;
+    for (i, sheet) in glyphs.sheets.data.chunks(size).enumerate() {
+        lytkit_texture::gx2::decode_sheet(sheet, glyphs, i).unwrap();
+    }
+}
