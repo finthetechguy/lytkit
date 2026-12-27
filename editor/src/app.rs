@@ -1,5 +1,6 @@
 //! The editor window.
 
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, ViewportCommand};
@@ -9,7 +10,9 @@ use crate::Document;
 use crate::canvas::Canvas;
 use crate::host::{Host, OpenedFile, Replies, Reply, Save, Ticket, Wanted, read_dropped};
 use crate::player;
+use crate::problems::Problems;
 use crate::properties::Properties;
+use crate::settings::Settings;
 use crate::textures::Ask;
 use crate::tree::{self, Tree};
 
@@ -64,6 +67,8 @@ pub struct Editor {
     canvas: Canvas,
     properties: Properties,
     tree: Tree,
+    settings: Settings,
+    problems: Problems,
     message: Option<Message>,
     question: Option<Question>,
     // What to do once the save that was asked for is done.
@@ -85,12 +90,20 @@ impl Editor {
             canvas: Canvas::new(context),
             properties: Properties::default(),
             tree: Tree::default(),
+            settings: Settings::default(),
+            problems: Problems::default(),
             message: None,
             question: None,
             after_save: None,
             closing: false,
             title: String::new(),
         }
+    }
+
+    /// Takes up the settings of the last time that the editor ran.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn restore(&mut self, storage: &dyn eframe::Storage) {
+        self.settings.restore(storage);
     }
 
     /// Where to send files that were asked for elsewhere, like on the command line.
@@ -143,6 +156,9 @@ impl Editor {
         let name = file.name.clone();
         match Document::open(file) {
             Ok(document) => {
+                if let Some(path) = &document.path {
+                    self.settings.add_recent(path);
+                }
                 self.document = Some(document);
                 self.properties = Properties::default();
                 self.tree.reset();
@@ -181,11 +197,21 @@ impl Editor {
 
     /// Uses a file that was chosen for the open archive.
     fn import(&mut self, file: OpenedFile, wanted: Wanted) {
-        let Wanted::Texture {
-            document: opened,
-            path,
-            format,
-        } = wanted;
+        let (opened, path, format) = match wanted {
+            Wanted::Texture {
+                document,
+                path,
+                format,
+            } => (document, path, format),
+            Wanted::SystemFont => {
+                let set = self.settings.set_system_font(file);
+                return self.show_result(set);
+            }
+            Wanted::Shared => {
+                let added = self.settings.add_file(file);
+                return self.show_result(added);
+            }
+        };
         // Another archive can be open by now.
         let Some(document) = self.document.as_mut().filter(|_| opened == self.opened) else {
             return;
@@ -201,6 +227,13 @@ impl Editor {
                 self.message = Some(Message { text, error: false });
             }
             Err(error) => self.fail(format!("{}: {error}", file.name)),
+        }
+    }
+
+    fn show_result(&mut self, result: Result<(), String>) {
+        match result {
+            Ok(()) => self.message = None,
+            Err(error) => self.fail(error),
         }
     }
 
@@ -262,6 +295,9 @@ impl Editor {
         }
         let mut text = format!("Saved {}.", file.name);
         (document.name, document.path) = (file.name, file.path);
+        if let Some(path) = &document.path {
+            self.settings.add_recent(path);
+        }
         document.stored = file.data.into();
         // An edit made while the user chose a place is not saved.
         if document.session.state() == ticket.state {
@@ -322,6 +358,7 @@ impl Editor {
     }
 
     fn menu(&mut self, ui: &mut egui::Ui) {
+        let (mut recent, mut forget, mut settings) = (None::<PathBuf>, false, false);
         let mut chosen = None;
         let mut item = |ui: &mut egui::Ui, text: String, shortcut, enabled, action| {
             let button = egui::Button::new(text).shortcut_text(ui.ctx().format_shortcut(shortcut));
@@ -335,6 +372,21 @@ impl Editor {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
                 item(ui, "Open…".into(), &OPEN, true, Action::Open);
+                if !self.settings.recent().is_empty() {
+                    ui.menu_button("Open recent", |ui| {
+                        for path in self.settings.recent() {
+                            if ui.button(path.display().to_string()).clicked() {
+                                recent = Some(path.clone());
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Clear the list").clicked() {
+                            forget = true;
+                            ui.close();
+                        }
+                    });
+                }
                 item(ui, "Save".into(), &SAVE, changed, Action::Save);
                 let any = session.is_some();
                 item(ui, "Save as…".into(), &SAVE_AS, any, Action::SaveAs);
@@ -349,7 +401,14 @@ impl Editor {
                 item(ui, text("Undo", undo), &UNDO, undo.is_some(), Action::Undo);
                 item(ui, text("Redo", redo), &REDO, redo.is_some(), Action::Redo);
             });
+            settings = ui.button("Settings").clicked();
             if let Some(document) = &self.document {
+                let count = self.problems.count();
+                let text = format!("Problems: {count}");
+                let color = ui.visuals().warn_fg_color;
+                let text = egui::RichText::new(text);
+                let text = if count > 0 { text.color(color) } else { text };
+                ui.toggle_value(&mut self.problems.is_open, text);
                 ui.separator();
                 ui.label(&document.name);
                 if changed {
@@ -359,6 +418,20 @@ impl Editor {
         });
         if let Some(action) = chosen {
             self.act(action);
+        }
+        if forget {
+            self.settings.forget_all();
+        }
+        self.settings.is_open |= settings;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = recent {
+            let name = path.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            let reply = crate::host::read(path.clone(), name);
+            if matches!(reply, Reply::Failed(_)) {
+                self.settings.forget(&path);
+            }
+            self.replies.send(reply);
         }
     }
 
@@ -447,14 +520,21 @@ impl eframe::App for Editor {
             ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
             self.question = Some(Question::Unsaved(Next::Close));
         }
-        if self.question.is_none() && !self.tree.is_asking() {
+        if self.question.is_none() && !self.tree.is_asking() && !self.settings.is_open {
             self.shortcuts(ui);
         }
         self.update_title(ui);
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
         self.show_message(ui);
         self.show_document(ui);
+        if let Some(wanted) = self.settings.show(ui) {
+            self.host.import(wanted, self.replies.clone());
+        }
         self.ask(ui);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.settings.store(storage);
     }
 }
 
@@ -493,6 +573,13 @@ impl Editor {
         if document.layout.is_some() && !document.files(FileKind::Animation).is_empty() {
             egui::Panel::bottom("animations").show(ui, |ui| player::show(ui, document));
         }
+        let picture = self.canvas.frame().map_or(&[][..], |f| &f.problems);
+        let shared = (&**self.settings.shared(), self.settings.version());
+        self.problems
+            .update(ui, self.opened, document, shared, picture);
+        if self.problems.is_open {
+            egui::Panel::bottom("problems").show(ui, |ui| self.problems.show(ui, document));
+        }
         let mut refused = None;
         egui::Panel::right("properties")
             .default_size(300.0)
@@ -501,8 +588,9 @@ impl Editor {
                     .auto_shrink([false, false])
                     .show(ui, |ui| refused = self.properties.show(ui, document).err());
             });
-        let canvas = egui::CentralPanel::default()
-            .show(ui, |ui| self.canvas.show(ui, self.opened, document));
+        let canvas = egui::CentralPanel::default().show(ui, |ui| {
+            self.canvas.show(ui, self.opened, document, &self.settings)
+        });
         match self.properties.take_ask() {
             Some(Ask::Replace(path, format)) => {
                 let document = self.opened;

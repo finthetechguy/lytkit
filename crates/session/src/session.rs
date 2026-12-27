@@ -4,13 +4,13 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use lytkit_archive::Darc;
-use lytkit_build::{Archive, FileSize};
+use lytkit_build::{Archive, FileSize, Warning};
 use lytkit_format::{Animation, Layout, Texture};
 
 use crate::change::encode;
 use crate::files::Stored;
 use crate::history::{Content, Files, History, Step};
-use crate::{Change, Error};
+use crate::{Change, Error, Shared};
 
 /// What a file in an archive holds, going by its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -144,6 +144,11 @@ impl Session {
             file.data = encode(path, content)?.to_vec();
         }
         Ok(files)
+    }
+
+    /// Finds broken names and unreadable files, also with the files that layouts share.
+    pub fn check(&self, shared: &Shared) -> Result<Vec<Warning>, Error> {
+        Ok(lytkit_build::check_with(&self.darc()?, &[&shared.names]))
     }
 
     /// Changes a layout as one undo step and returns what `edit` returns.

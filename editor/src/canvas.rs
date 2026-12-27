@@ -1,15 +1,14 @@
 //! The picture of the layout, with zoom, outlines and selection.
 
-use std::sync::Arc;
-
 use eframe::egui::{
     self, Color32, Key as Button, PointerButton, Pos2, Rect, Sense, Shape, Stroke, TextureFilter,
     TextureHandle, TextureOptions, Vec2, WidgetInfo, vec2,
 };
-use lytkit_session::{Frame, Pose, Preview, Request, Screen, Shared, View};
+use lytkit_session::{Frame, Pose, Preview, Request, Screen, View};
 
 use crate::Document;
 use crate::drag::{self, Drag, handle_at, handles};
+use crate::settings::Settings;
 use crate::worker::Worker;
 
 const ZOOM: std::ops::RangeInclusive<f32> = 0.1..=32.0;
@@ -24,6 +23,7 @@ const OUTLINE: Color32 = Color32::from_gray(130);
 struct Key {
     place: Place,
     state: u64,
+    shared: u64,
     poses: Vec<Pose>,
 }
 
@@ -61,7 +61,6 @@ impl Placed {
 /// Draws the layout and shows the picture.
 pub(crate) struct Canvas {
     worker: Worker<Job, Frame>,
-    shared: Arc<Shared>,
     asked: Option<Key>,
     drawn: Option<(Key, Result<Frame, String>)>,
     texture: Option<TextureHandle>,
@@ -82,7 +81,6 @@ impl Canvas {
         let draw = |preview: &mut Preview, job: &Job| preview.draw(&job.request);
         Canvas {
             worker: Worker::new(context.clone(), draw),
-            shared: Arc::default(),
             asked: None,
             drawn: None,
             texture: None,
@@ -124,6 +122,7 @@ impl Canvas {
         ui: &mut egui::Ui,
         id: u64,
         document: &mut Document,
+        settings: &Settings,
     ) -> Result<(), String> {
         let Some(layout) = document.layout.clone() else {
             (self.asked, self.drawn) = (None, None);
@@ -135,7 +134,7 @@ impl Canvas {
             layout,
             screen: document.screen,
         };
-        self.draw(ui, place, document);
+        self.draw(ui, place, document, settings);
         self.toolbar(ui, document);
         match &self.drawn {
             Some((_, Ok(_))) => return self.picture(ui, document),
@@ -150,7 +149,7 @@ impl Canvas {
     }
 
     /// Asks for a new picture if something changed, and takes a finished one.
-    fn draw(&mut self, ui: &egui::Ui, place: Place, document: &Document) {
+    fn draw(&mut self, ui: &egui::Ui, place: Place, document: &Document, settings: &Settings) {
         if self.asked.as_ref().is_none_or(|key| key.place != place) {
             self.drawn = None;
             (self.zoom, self.pan, self.clicked) = (None, Vec2::ZERO, None);
@@ -159,6 +158,7 @@ impl Canvas {
         let key = Key {
             place,
             state: document.session.state(),
+            shared: settings.version(),
             poses: document.player.poses(&document.session),
         };
         if self.asked.as_ref() != Some(&key) {
@@ -166,7 +166,7 @@ impl Canvas {
             let mut view = View::new(key.place.screen);
             view.poses.clone_from(&key.poses);
             let session = &document.session;
-            match session.request(&key.place.layout, view, &self.shared) {
+            match session.request(&key.place.layout, view, settings.shared()) {
                 Ok(request) => self.worker.send(Job { key, request }),
                 Err(error) => self.drawn = Some((key, Err(error.to_string()))),
             }
@@ -218,14 +218,6 @@ impl Canvas {
             if let Some(placed) = self.placed {
                 ui.weak(format!("{:.0}%", placed.scale * 100.0))
                     .on_hover_text("Ctrl and scroll to zoom, scroll or middle drag to move");
-            }
-            let problems = self.frame().map_or(&[][..], |f| &f.problems);
-            if !problems.is_empty() {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    format!("Problems: {}", problems.len()),
-                )
-                .on_hover_text(problems.join("\n"));
             }
         });
     }

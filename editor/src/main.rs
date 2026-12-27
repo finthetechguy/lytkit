@@ -11,6 +11,7 @@ fn main() -> eframe::Result {
     let file = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
+            .with_app_id("lytkit-editor")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0]),
         ..Default::default()
@@ -19,7 +20,10 @@ fn main() -> eframe::Result {
         "lytkit editor",
         options,
         Box::new(|context| {
-            let editor = Editor::new(&context.egui_ctx, Box::new(SystemHost));
+            let mut editor = Editor::new(&context.egui_ctx, Box::new(SystemHost));
+            if let Some(storage) = context.storage {
+                editor.restore(storage);
+            }
             if let Some(path) = file {
                 let name = path.file_name().unwrap_or_default();
                 let name = name.to_string_lossy().into_owned();

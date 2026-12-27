@@ -18,6 +18,7 @@ pub use change::Change;
 pub use error::Error;
 pub use files::Shared;
 pub use grip::Grip;
+pub use lytkit_build::Warning;
 pub use ops::NewPane;
 pub use preview::{Frame, Pose, Preview, Request, Screen, View};
 pub use session::{FileKind, Session};

@@ -267,6 +267,7 @@ fn texture(
         open: vec![opened(name, data)],
         image: Some(encode_png(&image).unwrap()),
         places,
+        ..FakeHost::default()
     });
     click(&mut harness, "Open archive");
     harness.get_by_label_contains("Textures (").click();
@@ -344,7 +345,7 @@ fn a_bad_image_is_refused() {
     let mut harness = start_with(FakeHost {
         open: vec![opened("visible.arc", data)],
         image: Some(b"no image".to_vec()),
-        places: Vec::new(),
+        ..FakeHost::default()
     });
     click(&mut harness, "Open archive");
     harness.get_by_label_contains("Textures (").click();

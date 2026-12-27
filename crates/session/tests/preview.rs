@@ -261,6 +261,49 @@ fn a_system_font_answers_to_its_names() {
 }
 
 #[test]
+fn any_font_can_be_the_system_font() {
+    let mut session = ctr();
+    let font = session.bytes("font/font.bcfnt").unwrap().to_vec();
+    session
+        .edit(CTR, "System font", |layout| {
+            let font = layout.add_font("cbf_std.bcfnt")?;
+            Ok(layout.pane_mut("T_Text").unwrap().pane.set_font(font)?)
+        })
+        .unwrap();
+    let mut shared = Shared::new();
+    let packed = Compression::Lz11.encode(font).unwrap();
+    shared.set_system_font("dump.bin", &packed).unwrap();
+    assert!(shared.set_system_font("bad.bin", b"text").is_err());
+    let request = session.request(CTR, View::new(Screen::Top), &Arc::new(shared));
+    let frame = Preview::new().draw(&request.unwrap());
+    assert!(frame.problems.is_empty(), "{:?}", frame.problems);
+}
+
+#[test]
+fn a_check_knows_the_shared_files() {
+    let mut session = ctr();
+    let start = session.check(&Shared::new()).unwrap();
+    session
+        .edit(CTR, "Outside", |layout| {
+            layout.add_font("title.bcfnt")?;
+            Ok(layout.add_texture("title.bclim")?)
+        })
+        .unwrap();
+    let found = session.check(&Shared::new()).unwrap();
+    assert_eq!(found.len(), start.len() + 2);
+    assert!(found.iter().all(|w| w.path == CTR));
+
+    let mut shared = Shared::new();
+    let mut files = Darc::new();
+    files.add("timg/title.bclim", b"texture".to_vec()).unwrap();
+    shared.add("title.arc", &files.write().unwrap()).unwrap();
+    assert_eq!(session.check(&shared).unwrap().len(), start.len() + 1);
+    let font = session.bytes("font/font.bcfnt").unwrap();
+    shared.add("title.bcfnt", &font).unwrap();
+    assert_eq!(session.check(&shared).unwrap(), start);
+}
+
+#[test]
 fn a_layout_that_holds_itself_draws_without_parts() {
     let frame = draw(&cafe_loop(), CAFE_2);
     assert_eq!(frame.problems, ["layouts cannot be attached in a loop"]);

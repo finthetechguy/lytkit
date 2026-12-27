@@ -24,6 +24,8 @@ pub(crate) struct FakeHost {
     pub(crate) places: Vec<Option<PathBuf>>,
     /// The image that the user chooses, if any.
     pub(crate) image: Option<Vec<u8>>,
+    /// The files that the user chooses for the settings, in order.
+    pub(crate) files: Vec<PathBuf>,
 }
 
 impl Host for FakeHost {
@@ -45,6 +47,13 @@ impl Host for FakeHost {
     }
 
     fn import(&mut self, wanted: Wanted, replies: Replies) {
+        if !matches!(wanted, Wanted::Texture { .. }) {
+            let path = self.files.remove(0);
+            let name = path.file_name().unwrap().to_str().unwrap().to_string();
+            let data = fs::read(&path).unwrap();
+            let path = Some(path);
+            return replies.send(Reply::Imported(OpenedFile { name, path, data }, wanted));
+        }
         if let Some(data) = &self.image {
             let file = OpenedFile {
                 name: "image.png".into(),

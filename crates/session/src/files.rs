@@ -68,6 +68,8 @@ pub struct Shared {
     pub(crate) archives: Vec<Arc<DarcAccessor>>,
     pub(crate) fonts: Vec<(String, Arc<Font>)>,
     pub(crate) system_font: Option<Arc<Font>>,
+    // The paths of all files, without contents.
+    pub(crate) names: Darc,
 }
 
 impl fmt::Debug for Shared {
@@ -94,25 +96,47 @@ impl Shared {
     /// `name` is the file name. A font whose name starts with `cbf_` is the system font of the 3DS, which
     /// answers to all names of that form.
     pub fn add(&mut self, name: &str, data: &[u8]) -> Result<(), Error> {
-        let fail = |error| Error::File {
-            path: name.into(),
-            error,
-        };
-        let raw = lytkit_archive::Compression::detect(data)
-            .decode(data)
-            .map_err(fail)?;
+        let raw = decode(name, data)?;
         if raw.starts_with(b"CFNT") || raw.starts_with(b"FFNT") {
-            let font = Arc::new(Font::read(&raw).map_err(fail)?);
             if name.to_ascii_lowercase().starts_with("cbf_") {
-                self.system_font = Some(font);
-            } else {
-                self.fonts.push((name.into(), font));
+                return self.set_system_font(name, &raw);
             }
+            let font = Font::read(&raw).map_err(|error| in_file(name, error))?;
+            self.fonts.push((name.into(), Arc::new(font)));
+            self.add_name(name);
         } else {
-            let files = lytkit_archive::read_files(&raw).map_err(fail)?;
+            let files = lytkit_archive::read_files(&raw).map_err(|error| in_file(name, error))?;
+            for (path, _) in files.files() {
+                self.add_name(&path);
+            }
             self.archives.push(Arc::new(DarcAccessor::new(&files)));
         }
         Ok(())
+    }
+
+    /// Uses a font file, plain or compressed, for all names that start with `cbf_`.
+    pub fn set_system_font(&mut self, name: &str, data: &[u8]) -> Result<(), Error> {
+        let raw = decode(name, data)?;
+        let font = Font::read(&raw).map_err(|error| in_file(name, error))?;
+        self.system_font = Some(Arc::new(font));
+        Ok(())
+    }
+
+    // The first of two files with the same path is the one that is used.
+    fn add_name(&mut self, path: &str) {
+        let _ = self.names.add(path, Vec::new());
+    }
+}
+
+fn decode(name: &str, data: &[u8]) -> Result<Vec<u8>, Error> {
+    let raw = lytkit_archive::Compression::detect(data).decode(data);
+    raw.map(Into::into).map_err(|error| in_file(name, error))
+}
+
+fn in_file(name: &str, error: lytkit_format::Error) -> Error {
+    Error::File {
+        path: name.into(),
+        error,
     }
 }
 

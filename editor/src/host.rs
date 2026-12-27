@@ -48,6 +48,10 @@ pub enum Wanted {
         /// The new format, if it changes.
         format: Option<TextureFormat>,
     },
+    /// The font of the console, for the settings.
+    SystemFont,
+    /// An archive or a font that layouts use, for the settings.
+    Shared,
 }
 
 /// The answer to a request.
@@ -124,6 +128,8 @@ impl Host for SystemHost {
             Wanted::Texture { .. } => {
                 rfd::AsyncFileDialog::new().add_filter("PNG images", &["png"])
             }
+            // Fonts can be compressed and have any ending.
+            Wanted::SystemFont | Wanted::Shared => rfd::AsyncFileDialog::new(),
         };
         pick(dialog, replies, |file| Reply::Imported(file, wanted));
     }
@@ -240,7 +246,7 @@ pub fn read(path: PathBuf, name: String) -> Reply {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn read_file(path: PathBuf, name: String) -> Result<OpenedFile, String> {
+pub(crate) fn read_file(path: PathBuf, name: String) -> Result<OpenedFile, String> {
     match std::fs::read(&path) {
         Ok(data) => Ok(OpenedFile {
             name,
