@@ -1,7 +1,9 @@
 //! Layout files (`CLYT`): screen settings, textures, fonts, materials, the pane tree and groups.
 
 mod cafe;
+mod cafe_edit;
 pub use cafe::{Control, Override, Part};
+pub use cafe_edit::{OwnedControl, OwnedOverride, OwnedPart, PartProperties};
 mod edit;
 mod group;
 mod info;
