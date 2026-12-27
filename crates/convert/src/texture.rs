@@ -75,7 +75,7 @@ fn cafe_texture(
     let number = cafe_format(format)?;
     let image = decode_png(png_data)?;
     let (width, height) = texture_dims(&image)?;
-    let surface = gx2::surface(width, height, number, original.and_then(Texture::gx2))?;
+    let surface = gx2::surface(number, original.and_then(Texture::gx2))?;
     let data = gx2::encode(&image, surface)?;
     let Gx2Surface {
         alignment,
