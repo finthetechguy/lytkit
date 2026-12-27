@@ -2,11 +2,11 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, ViewportCommand};
 use lytkit_session::{FileKind, Frame};
 
-use crate::Document;
 use crate::canvas::Canvas;
 use crate::host::{Host, OpenedFile, Replies, Reply, Save, Ticket, Wanted, read_dropped};
 use crate::player;
@@ -15,6 +15,7 @@ use crate::properties::Properties;
 use crate::settings::Settings;
 use crate::textures::Ask;
 use crate::tree::{self, Tree};
+use crate::{Document, sample};
 
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
@@ -74,6 +75,8 @@ pub struct Editor {
     // What to do once the save that was asked for is done.
     after_save: Option<Next>,
     closing: bool,
+    // What the host was told last.
+    told_changed: bool,
     title: String,
 }
 
@@ -96,6 +99,7 @@ impl Editor {
             question: None,
             after_save: None,
             closing: false,
+            told_changed: false,
             title: String::new(),
         }
     }
@@ -126,9 +130,38 @@ impl Editor {
         self.canvas.frame()
     }
 
+    /// A short text that is the same for equal pictures, once the last picture is ready.
+    pub fn picture_hash(&self) -> Option<String> {
+        let frame = self.frame().filter(|_| !self.is_drawing())?;
+        let hash = frame
+            .pixels
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+            });
+        Some(format!("{}x{} {hash:016x}", frame.width, frame.height))
+    }
+
     /// True if a newer picture of the layout is on its way.
     pub fn is_drawing(&self) -> bool {
         self.canvas.is_drawing()
+    }
+
+    /// Lets a drag move only the outline of a pane, if a picture takes longer than `limit` to draw.
+    pub fn set_slow_drawing(&mut self, limit: Option<Duration>) {
+        self.canvas.slow = limit;
+    }
+
+    /// Opens a small archive to try the editor with.
+    pub fn open_sample(&mut self) {
+        match sample() {
+            Ok(data) => self.replies.send(Reply::Opened(OpenedFile {
+                name: "sample.arc".into(),
+                path: None,
+                data,
+            })),
+            Err(error) => self.fail(error.to_string()),
+        }
     }
 
     /// The place in the window of a pixel of the picture.
@@ -436,7 +469,12 @@ impl Editor {
     }
 
     fn update_title(&mut self, ui: &egui::Ui) {
-        let mark = if self.is_changed() { "*" } else { "" };
+        let changed = self.is_changed();
+        if self.told_changed != changed {
+            self.host.set_changed(changed);
+            self.told_changed = changed;
+        }
+        let mark = if changed { "*" } else { "" };
         let title = match &self.document {
             Some(document) => format!("{}{mark} - lytkit editor", document.name),
             None => "lytkit editor".into(),
@@ -533,6 +571,11 @@ impl eframe::App for Editor {
         self.ask(ui);
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.settings.store(storage);
     }
@@ -547,6 +590,15 @@ impl Editor {
                     ui.heading("Open a layout archive, or drop one here");
                     if ui.button("Open archive").clicked() {
                         self.host.open(self.replies.clone());
+                    }
+                    if ui.button("Try a sample").clicked() {
+                        self.open_sample();
+                    }
+                    if cfg!(target_arch = "wasm32") {
+                        ui.add_space(8.0);
+                        ui.weak(
+                            "Files are opened and edited in this browser, and never sent anywhere.",
+                        );
                     }
                 });
             });

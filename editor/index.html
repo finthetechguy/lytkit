@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Edit 3DS and Wii U layouts in the browser. Files never leave the computer." />
+    <!-- The page can only load its own files, so an opened archive cannot be sent anywhere. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'none'; base-uri 'none'"
+    />
+    <title>lytkit editor</title>
+    <link rel="icon" href="data:," />
+    <link data-trunk rel="rust" data-bin="lytkit-editor" data-wasm-opt="3" />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1b; color: #ddd; }
+      body { font: 16px/1.5 system-ui, sans-serif; }
+      #editor { position: absolute; inset: 0; width: 100%; height: 100%; outline: none; }
+      #status { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; padding: 2em; text-align: center; background: #1b1b1b; z-index: 1; }
+      #status[hidden] { display: none; }
+      #status p { margin: 0.3em; max-width: 36em; }
+      #detail { color: #999; font-size: 0.85em; overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <canvas id="editor"></canvas>
+    <div id="status" role="status">
+      <p id="message">Loading the editor…</p>
+      <p id="detail"></p>
+      <noscript><p>The editor needs JavaScript.</p></noscript>
+    </div>
+    <script>
+      const page = document.documentElement;
+      function fail(message, detail) {
+        // The first error is the cause of the others.
+        if (page.dataset.state === "failed") return;
+        page.dataset.state = "failed";
+        delete page.dataset.changed;
+        document.getElementById("message").textContent = message;
+        document.getElementById("detail").textContent = String(detail ?? "");
+        document.getElementById("status").hidden = false;
+      }
+      const stopped = () =>
+        page.dataset.state === "ready"
+          ? "The editor stopped because of an error. Reload the page to start again."
+          : "The editor could not start. It needs a recent browser with WebAssembly and WebGL 2.";
+      addEventListener("error", (event) => fail(stopped(), event.message));
+      addEventListener("unhandledrejection", (event) => fail(stopped(), event.reason));
+      addEventListener("beforeunload", (event) => {
+        if ("changed" in page.dataset) event.preventDefault();
+      });
+    </script>
+  </body>
+</html>

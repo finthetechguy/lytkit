@@ -14,12 +14,14 @@ publish = false
 members = ["."]
 
 [dependencies]
+lytkit-archive = { path = "../crates/archive" }
 lytkit-convert = { path = "../crates/convert" }
 lytkit-format = { path = "../crates/format" }
 lytkit-runtime = { path = "../crates/runtime" }
 lytkit-session = { path = "../crates/session" }
 lytkit-texture = { path = "../crates/texture" }
 rfd = "0.18"
+web-time = "1.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { version = "0.38.1", features = ["persistence"] }
@@ -32,11 +34,20 @@ eframe = { version = "0.38.1", default-features = false, features = [
     "links",
 ] }
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
+web-sys = { version = "0.3", features = [
+    "Blob",
+    "Document",
+    "Element",
+    "HtmlAnchorElement",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "Location",
+    "Url",
+    "Window",
+] }
 
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["eframe"] }
-lytkit-archive = { path = "../crates/archive" }
 lytkit-render = { path = "../crates/render" }
 lytkit-testkit = { path = "../crates/testkit" }
 

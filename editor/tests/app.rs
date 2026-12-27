@@ -344,3 +344,28 @@ fn missing_files_are_counted() {
     assert!(harness.state().frame().is_some());
     harness.get_by_label("Problems: 1");
 }
+
+#[test]
+fn the_sample_opens_and_the_host_learns_of_changes() {
+    let host = FakeHost::default();
+    let told = host.told.clone();
+    let mut harness = start_with(host);
+    click(&mut harness, "Try a sample");
+    assert_eq!(harness.state().error(), None);
+    harness.get_by_label("Problems: 0");
+    harness.get_by_label("P_Star");
+    let first = harness.state().picture_hash().unwrap();
+    assert!(told.borrow().is_empty());
+    let star = |harness: &mut Harness<'_, Editor>| {
+        let session = &mut harness.state_mut().document_mut().unwrap().session;
+        session.delete_pane("blyt/sample.bclyt", "P_Star").unwrap();
+        run(harness);
+    };
+    star(&mut harness);
+    assert_ne!(harness.state().picture_hash().unwrap(), first);
+    let document = harness.state_mut().document_mut().unwrap();
+    document.session.undo();
+    run(&mut harness);
+    assert_eq!(harness.state().picture_hash().unwrap(), first);
+    assert_eq!(*told.borrow(), [true, false]);
+}

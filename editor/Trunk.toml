@@ -1,0 +1,6 @@
+[build]
+# Relative links, since the site is not at the root of its address.
+public_url = "./"
+
+[serve]
+open = false

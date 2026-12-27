@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use lytkit_format::{Flavor, Layout, Rgba, Vec2};
 use lytkit_render::{StageRenderer, Target};
-use lytkit_runtime::{Binding, MultiAccessor, Pane, PaneType, Resources, Stage};
+use lytkit_runtime::{Binding, LayoutId, MultiAccessor, Pane, PaneType, Resources, Stage};
 
 use crate::files::{Changed, SharedArchive, Stored, same};
 use crate::history::Files;
@@ -143,6 +143,28 @@ impl Preview {
 
     /// Draws a layout. Files that are missing or broken are listed in [`Frame::problems`].
     pub fn draw(&mut self, request: &Request) -> Frame {
+        let (stage, id, problems) = self.prepare(request);
+        let (width, height) = request.view.screen.size();
+        let mut target = Target::new(width, height);
+        target.clear(request.view.background);
+        self.renderer.render(&stage, id, &mut target);
+        target.make_opaque();
+        Frame {
+            width,
+            height,
+            pixels: target.into_pixels(),
+            panes: panes_of(&stage, id),
+            problems: problems.into_iter().collect(),
+        }
+    }
+
+    /// The panes as [`Preview::draw`] would draw them, without the work of drawing.
+    pub fn place(&mut self, request: &Request) -> Vec<Pane> {
+        let (stage, id, _) = self.prepare(request);
+        panes_of(&stage, id)
+    }
+
+    fn prepare(&mut self, request: &Request) -> (Stage, LayoutId, BTreeSet<String>) {
         let resources = self.resources(request);
         let mut problems = BTreeSet::new();
         let name = stem(&request.path);
@@ -166,22 +188,10 @@ impl Preview {
         }
         layout.update(0.0);
 
-        let (width, height) = request.view.screen.size();
-        let mut target = Target::new(width, height);
-        target.clear(request.view.background);
         let mut stage = Stage::new();
         let id = stage.add(layout, resources);
         stage.calculate(id);
-        self.renderer.render(&stage, id, &mut target);
-        target.make_opaque();
-        let panes = stage.layout(id).map(|l| l.panes().to_vec());
-        Frame {
-            width,
-            height,
-            pixels: target.into_pixels(),
-            panes: panes.unwrap_or_default(),
-            problems: problems.into_iter().collect(),
-        }
+        (stage, id, problems)
     }
 
     // The files of the last picture, if they are the same, since they keep the decoded textures.
@@ -295,6 +305,11 @@ impl Frame {
         drawn.extend(others);
         drawn
     }
+}
+
+fn panes_of(stage: &Stage, id: LayoutId) -> Vec<Pane> {
+    let layout = stage.layout(id);
+    layout.map(|l| l.panes().to_vec()).unwrap_or_default()
 }
 
 fn find_missing(

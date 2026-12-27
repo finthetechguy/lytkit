@@ -194,6 +194,7 @@ fn a_pose_equals_a_direct_render_and_is_not_saved() {
         });
         let request = session.request(CTR, view, &Arc::default()).unwrap();
         let drawn = Preview::new().draw(&request);
+        assert_eq!(Preview::new().place(&request), drawn.panes);
         let pose = Some((animations[0].as_str(), frame));
         assert!(drawn.pixels == direct(&data, CTR, Screen::Top, pose));
         moved |= drawn.pixels != still;

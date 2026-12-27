@@ -1,15 +1,19 @@
 //! The picture of the layout, with zoom, outlines and selection.
 
+use std::time::Duration;
+
 use eframe::egui::{
     self, Color32, Key as Button, PointerButton, Pos2, Rect, Sense, Shape, Stroke, TextureFilter,
     TextureHandle, TextureOptions, Vec2, WidgetInfo, vec2,
 };
+use lytkit_runtime::Pane;
 use lytkit_session::{Frame, Pose, Preview, Request, Screen, View};
 
 use crate::Document;
 use crate::drag::{self, Drag, handle_at, handles};
 use crate::settings::Settings;
 use crate::worker::Worker;
+use web_time::Instant;
 
 const ZOOM: std::ops::RangeInclusive<f32> = 0.1..=32.0;
 /// Room around the screen when it fits the window.
@@ -25,6 +29,8 @@ struct Key {
     state: u64,
     shared: u64,
     poses: Vec<Pose>,
+    // True if only the places of the panes are new.
+    outlines: bool,
 }
 
 /// What the canvas shows, without the edits.
@@ -38,6 +44,12 @@ struct Place {
 struct Job {
     key: Key,
     request: Request,
+}
+
+/// A finished job.
+enum Done {
+    Drawn(Frame, Duration),
+    Placed(Vec<Pane>),
 }
 
 /// Where the screen is in the window.
@@ -60,7 +72,10 @@ impl Placed {
 
 /// Draws the layout and shows the picture.
 pub(crate) struct Canvas {
-    worker: Worker<Job, Frame>,
+    worker: Worker<Job, Done>,
+    // A drag moves only the outline if a picture takes longer than this.
+    pub(crate) slow: Option<Duration>,
+    last: Duration,
     asked: Option<Key>,
     drawn: Option<(Key, Result<Frame, String>)>,
     texture: Option<TextureHandle>,
@@ -78,9 +93,19 @@ pub(crate) struct Canvas {
 
 impl Canvas {
     pub(crate) fn new(context: &egui::Context) -> Canvas {
-        let draw = |preview: &mut Preview, job: &Job| preview.draw(&job.request);
+        let draw = |preview: &mut Preview, job: &Job| {
+            if job.key.outlines {
+                return Done::Placed(preview.place(&job.request));
+            }
+            let start = Instant::now();
+            let frame = preview.draw(&job.request);
+            Done::Drawn(frame, start.elapsed())
+        };
         Canvas {
             worker: Worker::new(context.clone(), draw),
+            // A browser draws on the same thread as the window.
+            slow: cfg!(target_arch = "wasm32").then_some(Duration::from_millis(50)),
+            last: Duration::ZERO,
             asked: None,
             drawn: None,
             texture: None,
@@ -160,6 +185,7 @@ impl Canvas {
             state: document.session.state(),
             shared: settings.version(),
             poses: document.player.poses(&document.session),
+            outlines: self.drag.is_some() && self.slow.is_some_and(|slow| self.last > slow),
         };
         if self.asked.as_ref() != Some(&key) {
             self.asked = Some(key.clone());
@@ -171,15 +197,26 @@ impl Canvas {
                 Err(error) => self.drawn = Some((key, Err(error.to_string()))),
             }
         }
-        while let Some((job, frame)) = self.worker.receive() {
+        while let Some((job, done)) = self.worker.receive() {
             let asked = self.asked.as_ref();
             if asked.is_none_or(|key| key.place != job.key.place) {
                 continue;
             }
-            let frame = frame.ok_or_else(|| "The layout cannot be drawn.".into());
-            if let Ok(frame) = &frame {
-                self.upload(ui.ctx(), frame);
-            }
+            let frame = match done {
+                Some(Done::Drawn(frame, time)) => {
+                    self.last = time;
+                    self.upload(ui.ctx(), &frame);
+                    Ok(frame)
+                }
+                Some(Done::Placed(panes)) => {
+                    // The old picture stays until the drag is over.
+                    if let Some((key, Ok(frame))) = &mut self.drawn {
+                        (*key, frame.panes) = (job.key, panes);
+                    }
+                    continue;
+                }
+                None => Err("The layout cannot be drawn.".into()),
+            };
             self.drawn = Some((job.key, frame));
         }
     }

@@ -108,6 +108,11 @@ pub trait Host {
 
     /// Lets the user choose where to write a file that is not the archive.
     fn export(&mut self, file: OpenedFile, replies: Replies);
+
+    /// Learns whether the archive has changes that are not saved.
+    fn set_changed(&mut self, changed: bool) {
+        let _ = changed;
+    }
 }
 
 /// The dialogs of the desktop or the browser.
@@ -134,6 +139,7 @@ impl Host for SystemHost {
         pick(dialog, replies, |file| Reply::Imported(file, wanted));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn export(&mut self, file: OpenedFile, replies: Replies) {
         let dialog = rfd::AsyncFileDialog::new()
             .set_file_name(&file.name)
@@ -142,18 +148,12 @@ impl Host for SystemHost {
             let Some(target) = dialog.await else {
                 return;
             };
-            #[cfg(not(target_arch = "wasm32"))]
             replies.send(export(target.path().to_path_buf(), &file.data));
-            #[cfg(target_arch = "wasm32")]
-            replies.send(match target.write(&file.data).await {
-                Ok(()) => Reply::Exported(file.name),
-                Err(error) => Reply::Failed(format!("{}: {error}", file.name)),
-            });
         });
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn save(&mut self, mut save: Save, replies: Replies) {
-        #[cfg(not(target_arch = "wasm32"))]
         if save.file.path.is_some() {
             replies.send(write(save));
             return;
@@ -166,21 +166,58 @@ impl Host for SystemHost {
                 replies.send(Reply::Cancelled);
                 return;
             };
+            // The dialog asked before it replaced a file.
             save.file.name = target.file_name();
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                // The dialog asked before it replaced a file.
-                save.file.path = Some(target.path().to_path_buf());
-                save.expected = None;
-                replies.send(write(save));
-            }
-            #[cfg(target_arch = "wasm32")]
-            replies.send(match target.write(&save.file.data).await {
-                Ok(()) => Reply::Saved(save.file, save.ticket),
-                Err(error) => Reply::Failed(format!("{}: {error}", save.file.name)),
-            });
+            save.file.path = Some(target.path().to_path_buf());
+            save.expected = None;
+            replies.send(write(save));
         });
     }
+
+    #[cfg(target_arch = "wasm32")]
+    fn save(&mut self, save: Save, replies: Replies) {
+        replies.send(match download(&save.file) {
+            Ok(()) => Reply::Saved(save.file, save.ticket),
+            Err(error) => Reply::Failed(error),
+        });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn export(&mut self, file: OpenedFile, replies: Replies) {
+        replies.send(match download(&file) {
+            Ok(()) => Reply::Exported(file.name),
+            Err(error) => Reply::Failed(error),
+        });
+    }
+
+    /// Lets the browser ask before the page is left.
+    #[cfg(target_arch = "wasm32")]
+    fn set_changed(&mut self, changed: bool) {
+        let page = web_sys::window().and_then(|window| window.document());
+        if let Some(root) = page.and_then(|page| page.document_element()) {
+            let _ = root.toggle_attribute_with_force("data-changed", changed);
+        }
+    }
+}
+
+/// Hands a file to the browser as a download.
+#[cfg(target_arch = "wasm32")]
+fn download(file: &OpenedFile) -> Result<(), String> {
+    use web_sys::js_sys::{Array, Uint8Array};
+    use web_sys::wasm_bindgen::{JsCast, JsValue};
+    let start = || -> Result<(), JsValue> {
+        let parts = Array::of1(&Uint8Array::from(&*file.data));
+        let blob = web_sys::Blob::new_with_u8_array_sequence(&parts)?;
+        let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+        let page = web_sys::window().and_then(|window| window.document());
+        let link = page.ok_or("no page")?.create_element("a")?;
+        let link: web_sys::HtmlAnchorElement = link.dyn_into()?;
+        link.set_href(&url);
+        link.set_download(&file.name);
+        link.click();
+        web_sys::Url::revoke_object_url(&url)
+    };
+    start().map_err(|error| format!("{}: {error:?}", file.name))
 }
 
 /// Shows a dialog to choose a file, and sends the reply for that file.

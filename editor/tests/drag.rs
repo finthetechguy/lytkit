@@ -321,3 +321,39 @@ fn space_and_drag_moves_the_picture_only() {
     assert!((moved.x - 40.0).abs() < 0.1 && (moved.y - 10.0).abs() < 0.1);
     assert!(!session(&mut harness).is_changed());
 }
+
+#[test]
+fn a_slow_picture_waits_for_the_end_of_the_drag() {
+    let mut harness = pictures();
+    harness
+        .state_mut()
+        .set_slow_drawing(Some(std::time::Duration::ZERO));
+    click(&mut harness, "P_Picture_01");
+    let before = harness.state().frame().unwrap().clone();
+    let index = before.panes.iter().position(|p| p.name() == "P_Picture_01");
+    let index = index.unwrap();
+    let corners = before.corners(index).unwrap();
+    let middle = |c: [[f32; 2]; 4]| [0, 1].map(|i| c.iter().map(|p| p[i]).sum::<f32>() / 4.0);
+    let [x, y] = middle(corners);
+    let from = position(&harness, x, y);
+    let scale = position(&harness, 1.0, 0.0).x - position(&harness, 0.0, 0.0).x;
+    let to = from + eframe::egui::vec2(20.0 * scale, 0.0);
+    harness.hover_at(from);
+    run(&mut harness);
+    harness.drag_at(from);
+    run(&mut harness);
+    harness.hover_at(from + (to - from) * 0.5);
+    run(&mut harness);
+    harness.hover_at(to);
+    run(&mut harness);
+    // The outline is at its new place, and the picture is the old one.
+    let frame = harness.state().frame().unwrap();
+    let moved = middle(frame.corners(index).unwrap());
+    assert!((moved[0] - x - 20.0).abs() < 1.1, "{moved:?}");
+    assert!(frame.pixels == before.pixels);
+    harness.drop_at(to);
+    run(&mut harness);
+    let frame = harness.state().frame().unwrap();
+    assert_eq!(middle(frame.corners(index).unwrap()), moved);
+    assert!(frame.pixels != before.pixels);
+}

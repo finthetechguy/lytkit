@@ -2,8 +2,10 @@
 
 #![allow(dead_code, reason = "each test program uses some of these")]
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -26,6 +28,8 @@ pub(crate) struct FakeHost {
     pub(crate) image: Option<Vec<u8>>,
     /// The files that the user chooses for the settings, in order.
     pub(crate) files: Vec<PathBuf>,
+    /// What the editor told about unsaved changes, in order.
+    pub(crate) told: Rc<RefCell<Vec<bool>>>,
 }
 
 impl Host for FakeHost {
@@ -64,6 +68,10 @@ impl Host for FakeHost {
         }
     }
 
+    fn set_changed(&mut self, changed: bool) {
+        self.told.borrow_mut().push(changed);
+    }
+
     fn export(&mut self, file: OpenedFile, replies: Replies) {
         if let Some(place) = self.places.remove(0) {
             assert_eq!(place.file_name().unwrap().to_str(), Some(&*file.name));
@@ -93,8 +101,12 @@ pub(crate) fn start(open: Vec<Reply>) -> Harness<'static, Editor> {
 }
 
 pub(crate) fn start_with(host: FakeHost) -> Harness<'static, Editor> {
+    start_sized(host, egui::vec2(1000.0, 1000.0))
+}
+
+pub(crate) fn start_sized(host: FakeHost, size: egui::Vec2) -> Harness<'static, Editor> {
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(1000.0, 1000.0))
+        .with_size(size)
         .with_max_steps(100)
         .with_step_dt(1.0 / 60.0)
         .build_eframe(|context| Editor::new(&context.egui_ctx, Box::new(host)));
