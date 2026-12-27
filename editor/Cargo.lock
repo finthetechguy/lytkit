@@ -1866,6 +1866,7 @@ dependencies = [
  "lytkit-archive",
  "lytkit-convert",
  "lytkit-format",
+ "lytkit-render",
  "lytkit-runtime",
  "lytkit-session",
  "lytkit-testkit",

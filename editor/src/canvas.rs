@@ -6,7 +6,7 @@ use eframe::egui::{
     self, Color32, Key as Button, PointerButton, Pos2, Rect, Sense, Shape, Stroke, TextureFilter,
     TextureHandle, TextureOptions, Vec2, WidgetInfo, vec2,
 };
-use lytkit_session::{Frame, Preview, Request, Screen, Shared, View};
+use lytkit_session::{Frame, Pose, Preview, Request, Screen, Shared, View};
 
 use crate::Document;
 use crate::drag::{self, Drag, handle_at, handles};
@@ -20,10 +20,11 @@ const HOVERED: Color32 = Color32::from_rgb(90, 190, 255);
 const OUTLINE: Color32 = Color32::from_gray(130);
 
 /// Names a picture, so that it is drawn again only if something changed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Key {
     place: Place,
     state: u64,
+    poses: Vec<Pose>,
 }
 
 /// What the canvas shows, without the edits.
@@ -158,10 +159,12 @@ impl Canvas {
         let key = Key {
             place,
             state: document.session.state(),
+            poses: document.player.poses(&document.session),
         };
         if self.asked.as_ref() != Some(&key) {
             self.asked = Some(key.clone());
-            let view = View::new(key.place.screen);
+            let mut view = View::new(key.place.screen);
+            view.poses.clone_from(&key.poses);
             let session = &document.session;
             match session.request(&key.place.layout, view, &self.shared) {
                 Ok(request) => self.worker.send(Job { key, request }),
@@ -228,7 +231,7 @@ impl Canvas {
     }
 
     fn picture(&mut self, ui: &mut egui::Ui, document: &mut Document) -> Result<(), String> {
-        let Some((_, Ok(frame))) = &self.drawn else {
+        let Some((key, Ok(frame))) = &self.drawn else {
             return Ok(());
         };
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
@@ -295,7 +298,12 @@ impl Canvas {
             self.menu = names(frame.pick(placed.to_pixels(pointer)));
         }
 
+        // A drag would store the place that an animation gives a pane.
+        let posed = document.player.is_active() || !key.poses.is_empty();
         let grips = |name: &Option<String>| -> Vec<drag::Handle> {
+            if posed {
+                return Vec::new();
+            }
             let index = |name: &String| frame.panes.iter().position(|p| p.name() == name.as_str());
             // The root pane is as large as the screen, so a drag of it would mostly be a mistake.
             let index = name.as_ref().and_then(index).filter(|&i| i > 0);
@@ -314,7 +322,7 @@ impl Canvas {
             if handle.is_none() && !inside {
                 document.select(hits.into_iter().next());
             }
-            let pane = document.selected().filter(|_| document.pane.is_some());
+            let pane = document.selected().filter(|_| !posed);
             let edge = handle.map(|h| h.edge);
             self.drag = pane.and_then(|pane| Drag::new(frame, pane, pixel, edge));
             if self.drag.is_some() {
@@ -350,8 +358,8 @@ impl Canvas {
         ];
         // A focused field uses the arrow keys itself.
         if self.drag.is_none() && ui.memory(|m| m.focused().is_none()) {
-            for (key, [x, y]) in arrows {
-                let (times, fast) = ui.input(|i| (i.num_presses(key), i.modifiers.shift));
+            for (arrow, [x, y]) in arrows {
+                let (times, fast) = ui.input(|i| (i.num_presses(arrow), i.modifiers.shift));
                 let far = times as f32 * if fast { 10.0 } else { 1.0 };
                 if times > 0
                     && !grips(&document.pane).is_empty()

@@ -27,13 +27,22 @@ pub(crate) fn files(ui: &mut egui::Ui, document: &mut Document) {
         if !files.is_empty() {
             ui.collapsing(format!("{title} ({})", files.len()), |ui| {
                 for path in files {
-                    if kind != FileKind::Texture {
-                        ui.label(path);
-                        continue;
-                    }
-                    let shown = document.texture.as_ref() == Some(&path);
-                    if ui.selectable_label(shown, &path).clicked() {
-                        document.show_texture(path);
+                    match kind {
+                        FileKind::Texture => {
+                            let shown = document.texture.as_ref() == Some(&path);
+                            if ui.selectable_label(shown, &path).clicked() {
+                                document.show_texture(path);
+                            }
+                        }
+                        FileKind::Animation => {
+                            let shown = document.player.shows(&path);
+                            if ui.selectable_label(shown, &path).clicked() {
+                                document.player.toggle(&document.session, &path);
+                            }
+                        }
+                        _ => {
+                            ui.label(path);
+                        }
                     }
                 }
             });

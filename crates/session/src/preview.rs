@@ -59,7 +59,7 @@ impl Screen {
 }
 
 /// An animation to show in a preview.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Pose {
     /// Path of the animation in the archive.
     pub path: String,

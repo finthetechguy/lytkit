@@ -10,6 +10,7 @@ mod drag;
 mod fields;
 pub mod host;
 mod material;
+mod player;
 mod properties;
 mod textures;
 mod tree;
@@ -17,3 +18,4 @@ mod worker;
 
 pub use app::Editor;
 pub use document::Document;
+pub use player::Player;

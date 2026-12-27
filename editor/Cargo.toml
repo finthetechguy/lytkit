@@ -37,6 +37,7 @@ web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasEleme
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["eframe"] }
 lytkit-archive = { path = "../crates/archive" }
+lytkit-render = { path = "../crates/render" }
 lytkit-testkit = { path = "../crates/testkit" }
 
 [profile.release]

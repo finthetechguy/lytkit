@@ -87,6 +87,7 @@ pub(crate) fn start_with(host: FakeHost) -> Harness<'static, Editor> {
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1000.0, 1000.0))
         .with_max_steps(100)
+        .with_step_dt(1.0 / 60.0)
         .build_eframe(|context| Editor::new(&context.egui_ctx, Box::new(host)));
     run(&mut harness);
     harness

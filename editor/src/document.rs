@@ -7,6 +7,7 @@ use lytkit_format::Layout;
 use lytkit_format::layout::{Material, Pane};
 use lytkit_session::{Error, FileKind, Screen, Session};
 
+use crate::Player;
 use crate::host::OpenedFile;
 
 /// An open archive.
@@ -26,6 +27,8 @@ pub struct Document {
     pub pane: Option<String>,
     /// Path of the texture that is shown in place of a pane.
     pub texture: Option<String>,
+    /// The animations that are shown on the layout.
+    pub player: Player,
     /// The screen to draw on.
     pub screen: Screen,
     /// True until the tree has scrolled to the selected pane.
@@ -43,6 +46,7 @@ impl Document {
             layout: None,
             pane: None,
             texture: None,
+            player: Player::default(),
             screen: Screen::Top,
             reveal: false,
         };
@@ -68,6 +72,7 @@ impl Document {
             self.screen = Screen::of(&layout);
         }
         self.layout = Some(path);
+        self.player = Player::default();
         self.pane = None;
     }
 

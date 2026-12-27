@@ -3,11 +3,12 @@
 use std::sync::mpsc::Receiver;
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, ViewportCommand};
-use lytkit_session::Frame;
+use lytkit_session::{FileKind, Frame};
 
 use crate::Document;
 use crate::canvas::Canvas;
 use crate::host::{Host, OpenedFile, Replies, Reply, Save, Ticket, Wanted, read_dropped};
+use crate::player;
 use crate::properties::Properties;
 use crate::textures::Ask;
 use crate::tree::{self, Tree};
@@ -484,6 +485,14 @@ impl Editor {
                         failed = self.tree.show(ui, document).err();
                     });
             });
+        let seconds = ui.input(|i| i.stable_dt);
+        document.player.advance(&document.session, seconds);
+        if document.player.is_playing() {
+            ui.ctx().request_repaint();
+        }
+        if document.layout.is_some() && !document.files(FileKind::Animation).is_empty() {
+            egui::Panel::bottom("animations").show(ui, |ui| player::show(ui, document));
+        }
         let mut refused = None;
         egui::Panel::right("properties")
             .default_size(300.0)
