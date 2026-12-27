@@ -698,7 +698,7 @@ fn write_text(w: &mut Writer, t: &TextBox, cafe: Option<&CafeText>, start: usize
         w.u16(u);
     }
     if let Some(c) = cafe {
-        w.align(4);
+        w.fill(usize::from(size % 4), 0);
         w.bytes(&c.suffix);
     }
     w.align(4);

@@ -195,3 +195,17 @@ fn font_keeps_wide_metrics() {
     }
     assert_eq!(back.line_feed(), Some(20));
 }
+
+#[test]
+fn text_at_an_odd_offset_is_stable() {
+    let mut file = layout(0x0502_0000);
+    let node = file.pane_mut("T_Text").unwrap();
+    let PaneKind::Cafe(c) = &mut node.pane.kind else {
+        panic!("Wii U pane");
+    };
+    c.text.as_mut().unwrap().settings = vec![0; 29];
+    node.pane.set_text("odd").unwrap();
+    let first = Layout::read(&file.write().unwrap()).unwrap();
+    let bytes = first.write().unwrap();
+    assert_eq!(Layout::read(&bytes).unwrap().write().unwrap(), bytes);
+}
