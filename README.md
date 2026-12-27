@@ -8,7 +8,7 @@ A toolkit for NintendoWare-format layout files. It can read, draw, convert and e
 
 - **Inspect** layouts, animations, textures, fonts and archives.
 - **Render** layouts to PNG, posed by animations if asked.
-- **Convert** supported 3DS layouts and animations to and from TOML, 3DS textures to and from PNG, and 3DS and Wii U font sheets to PNG.
+- **Convert** supported 3DS/Wii U layouts and animations to and from TOML, 3DS/Wii U textures to and from PNG, and 3DS/Wii U font sheets to PNG.
 - **Build** an archive from a project folder, **unpack** an archive into a project, or **patch** files of an existing archive.
 - **Embed (Library)** the layout runtime and software renderer in a Rust or C program. Core crates are `no_std`.
 
@@ -104,7 +104,7 @@ Each sub-system has a crate.
 |---|---|---|
 | [`lytkit-format`](crates/format) | Read and write layout, animation, texture and font files | yes |
 | [`lytkit-archive`](crates/archive) | darc and SARC archives, LZ10, LZ11, BLZ and Yaz0 | yes |
-| [`lytkit-texture`](crates/texture) | 3DS texture conversion and Wii U GX2 decoding | yes |
+| [`lytkit-texture`](crates/texture) | 3DS and Wii U texture conversion | yes |
 | [`lytkit-runtime`](crates/runtime) | Pane state, animation, text, buttons and stereo | yes |
 | [`lytkit-render`](crates/render) | Software renderer | yes |
 | [`lytkit-convert`](crates/convert) | TOML and PNG conversion | no |
