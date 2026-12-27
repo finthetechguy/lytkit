@@ -5,10 +5,11 @@ use std::sync::mpsc::Receiver;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, ViewportCommand};
 use lytkit_session::Frame;
 
+use crate::Document;
 use crate::canvas::Canvas;
 use crate::host::{Host, OpenedFile, Replies, Reply, Save, Ticket, read_dropped};
 use crate::properties::Properties;
-use crate::{Document, tree};
+use crate::tree::{self, Tree};
 
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
@@ -60,6 +61,7 @@ pub struct Editor {
     opened: u64,
     canvas: Canvas,
     properties: Properties,
+    tree: Tree,
     message: Option<Message>,
     question: Option<Question>,
     // What to do once the save that was asked for is done.
@@ -80,6 +82,7 @@ impl Editor {
             opened: 0,
             canvas: Canvas::new(context),
             properties: Properties::default(),
+            tree: Tree::default(),
             message: None,
             question: None,
             after_save: None,
@@ -140,6 +143,7 @@ impl Editor {
             Ok(document) => {
                 self.document = Some(document);
                 self.properties = Properties::default();
+                self.tree.reset();
                 self.opened += 1;
                 self.message = None;
             }
@@ -278,6 +282,11 @@ impl Editor {
                 self.act(action);
             }
         }
+        if let Some(document) = &mut self.document
+            && let Err(error) = self.tree.shortcuts(ui, document)
+        {
+            self.fail(error);
+        }
     }
 
     fn menu(&mut self, ui: &mut egui::Ui) {
@@ -406,7 +415,7 @@ impl eframe::App for Editor {
             ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
             self.question = Some(Question::Unsaved(Next::Close));
         }
-        if self.question.is_none() {
+        if self.question.is_none() && !self.tree.is_asking() {
             self.shortcuts(ui);
         }
         self.update_title(ui);
@@ -431,6 +440,8 @@ impl Editor {
             });
             return;
         };
+        let mut failed = None;
+        self.tree.dialog(ui, document);
         egui::Panel::left("files")
             .default_size(260.0)
             .show(ui, |ui| {
@@ -439,20 +450,20 @@ impl Editor {
                     .show(ui, |ui| {
                         tree::files(ui, document);
                         ui.separator();
-                        tree::panes(ui, document);
+                        failed = self.tree.show(ui, document).err();
                     });
             });
-        let mut failed = None;
+        let mut refused = None;
         egui::Panel::right("properties")
             .default_size(300.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| failed = self.properties.show(ui, document).err());
+                    .show(ui, |ui| refused = self.properties.show(ui, document).err());
             });
         let canvas = egui::CentralPanel::default()
             .show(ui, |ui| self.canvas.show(ui, self.opened, document));
-        failed = failed.or(canvas.inner.err());
+        failed = failed.or(refused).or(canvas.inner.err());
         if let Some(error) = failed {
             self.fail(error);
         }
