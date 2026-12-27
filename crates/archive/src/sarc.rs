@@ -12,7 +12,11 @@ pub struct Entry {
     pub name: Option<String>,
     /// Member bytes as stored inside the archive.
     pub data: Vec<u8>,
+    align: usize,
 }
+
+/// The largest alignment kept from the offset of a file.
+const MAX_KEPT_ALIGNMENT: usize = 0x4000;
 
 /// A SARC archive in either byte order.
 #[derive(Clone, Debug)]
@@ -129,6 +133,10 @@ impl Sarc {
                 hash,
                 name,
                 data: payload.slice(start, len)?.to_vec(),
+                align: 1
+                    << (base + start)
+                        .trailing_zeros()
+                        .min(MAX_KEPT_ALIGNMENT.ilog2()),
             });
         }
         s.original = data.to_vec();
@@ -150,6 +158,7 @@ impl Sarc {
             hash,
             name: Some(name.into()),
             data,
+            align: 4,
         });
         self.entries.sort_by_key(|e| e.hash);
         self.original.clear();
@@ -286,13 +295,14 @@ impl Sarc {
     }
 }
 
+/// The alignment from the original archive or the file type, whichever is larger.
 fn alignment(entry: &Entry) -> usize {
-    if entry.data.starts_with(b"Yaz0")
-        && let Ok(n) = Reader::new(&entry.data, Endian::Big).peek_u32(8)
-        && n.is_power_of_two()
-        && n <= 0x10000
-    {
-        return (n as usize).max(4);
+    entry.align.max(type_alignment(entry))
+}
+
+fn type_alignment(entry: &Entry) -> usize {
+    if entry.data.starts_with(b"Yaz0") {
+        return 0x100;
     }
     if let Some(footer) = entry.data.last_chunk::<40>()
         && footer.starts_with(b"FLIM")
@@ -308,8 +318,10 @@ fn alignment(entry: &Entry) -> usize {
         .and_then(|s| s.rsplit_once('.'))
         .map(|(_, ext)| ext)
     {
-        Some("bflim" | "bffnt" | "bntx" | "bfres") => 0x1000,
-        Some("sarc" | "arc" | "szs") => 0x80,
+        Some("ptcl") => 0x4000,
+        Some("arc" | "bffnt" | "bfres" | "genvb") => 0x2000,
+        Some("bflim" | "bntx") => 0x1000,
+        Some("sarc" | "szs" | "byml" | "sharcfb") => 0x100,
         _ => 4,
     }
 }
@@ -354,6 +366,37 @@ mod tests {
             Sarc::read_container(&result).unwrap().entries()[0].data,
             [2; 512]
         );
+    }
+
+    fn offset(bytes: &[u8], data: &[u8]) -> usize {
+        bytes.windows(data.len()).position(|w| w == data).unwrap()
+    }
+
+    #[test]
+    fn edit_keeps_file_alignment() {
+        let mut nested = Sarc::new(Endian::Big);
+        nested.add("timg/a.bflim", vec![7]).unwrap();
+        let nested = nested.write().unwrap();
+        let mut archive = Sarc::new(Endian::Big);
+        archive.add("a.arc", nested.clone()).unwrap();
+        archive.add("b", vec![1]).unwrap();
+        archive.add("c.unknown", vec![9; 16]).unwrap();
+        for e in &mut archive.entries {
+            if e.name.as_deref() == Some("c.unknown") {
+                e.align = 0x800;
+            }
+        }
+        let bytes = archive.write().unwrap();
+        let mut edited = Sarc::read(&bytes).unwrap();
+        let index = edited
+            .entries()
+            .iter()
+            .position(|e| e.name.as_deref() == Some("b"))
+            .unwrap();
+        edited.replace(index, vec![2; 0x3001]).unwrap();
+        let out = edited.write().unwrap();
+        assert_eq!(offset(&out, &nested) % 0x2000, 0);
+        assert_eq!(offset(&out, &[9; 16]) % 0x800, 0);
     }
 
     #[test]

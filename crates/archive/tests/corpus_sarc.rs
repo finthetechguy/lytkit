@@ -77,3 +77,66 @@ fn cafe_edits_survive_repacking() {
     }
     panic!("no Cafe archive with both a layout and an animation");
 }
+
+fn file_offsets(raw: &[u8]) -> Vec<usize> {
+    let big = raw[6..8] == [0xfe, 0xff];
+    let word = |at: usize| {
+        let bytes = raw[at..at + 4].try_into().unwrap();
+        let n = if big {
+            u32::from_be_bytes(bytes)
+        } else {
+            u32::from_le_bytes(bytes)
+        };
+        n as usize
+    };
+    let count = [raw[26], raw[27]];
+    let count = if big {
+        u16::from_be_bytes(count)
+    } else {
+        u16::from_le_bytes(count)
+    };
+    (0..usize::from(count))
+        .map(|i| word(12) + word(40 + 16 * i))
+        .collect()
+}
+
+#[test]
+fn corpus_sarc_rebuild_keeps_alignment() {
+    let root = require_corpus!().join("wiiu");
+    if !root.is_dir() {
+        return;
+    }
+    let mut queue: Vec<_> = files_with_ext(&root, &["arc", "sarc", "szs", "lyarc", "pack"])
+        .iter()
+        .map(|p| std::fs::read(p).unwrap())
+        .collect();
+    let mut checked = 0;
+    while let Some(bytes) = queue.pop() {
+        let raw = Compression::detect(&bytes).decode(&bytes).unwrap();
+        let mut archive = Sarc::read(&raw).unwrap();
+        for e in archive.entries() {
+            if Compression::detect(&e.data)
+                .decode(&e.data)
+                .is_ok_and(|d| d.starts_with(b"SARC"))
+            {
+                queue.push(e.data.clone());
+            }
+        }
+        let Some(first) = archive.entries().first().map(|e| e.data.clone()) else {
+            continue;
+        };
+        archive.replace(0, [&first[..], &[0; 3]].concat()).unwrap();
+        archive.replace(0, first).unwrap();
+        let rebuilt = archive.write().unwrap();
+        for (i, (old, new)) in file_offsets(&raw)
+            .into_iter()
+            .zip(file_offsets(&rebuilt))
+            .enumerate()
+        {
+            let align = 1 << old.trailing_zeros().min(14);
+            assert_eq!(new % align, 0, "{:?}", archive.entries()[i].name);
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}
