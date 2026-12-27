@@ -482,6 +482,8 @@ dependencies = [
  "lytkit-build",
  "lytkit-convert",
  "lytkit-format",
+ "lytkit-render",
+ "lytkit-runtime",
  "lytkit-testkit",
 ]
 

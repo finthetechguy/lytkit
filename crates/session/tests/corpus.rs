@@ -1,9 +1,13 @@
-//! Pane operations on every layout of the corpus.
+//! Pane operations and previews on the layouts of the corpus.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::sync::Arc;
 
-use lytkit_session::{Error, FileKind, NewPane, Session};
+use lytkit_format::Vec2;
+use lytkit_render::{Scene, Target};
+use lytkit_runtime::{DarcAccessor, Layout, Resources};
+use lytkit_session::{Error, FileKind, NewPane, Preview, Screen, Session, View};
 use lytkit_testkit::{files_with_ext, require_corpus};
 
 type Operation = fn(&mut Session, &str, &str) -> Result<(), Error>;
@@ -90,4 +94,36 @@ fn operations_on_every_layout() {
     }
     println!("{layouts} layouts, refused: {refused:#?}");
     assert!(layouts > 0);
+}
+
+#[test]
+fn previews_equal_direct_renders() {
+    let dir = require_corpus!();
+    let exts = ["arc", "bin", "sarc", "szs", "lyarc"];
+    let mut drawn = 0;
+    let mut preview = Preview::new();
+    // A sample keeps the time short.
+    for file in files_with_ext(&dir, &exts).iter().step_by(40) {
+        let data = fs::read(file).unwrap();
+        let Ok(session) = Session::open(&data) else {
+            continue;
+        };
+        let resources = Resources::new(DarcAccessor::read(&data).unwrap());
+        let paths = session.files().into_iter();
+        let layouts = paths.filter(|(_, k)| *k == FileKind::Layout);
+        for (path, _) in layouts.take(3) {
+            let screen = Screen::of(&session.layout(&path).unwrap());
+            let request = session.request(&path, View::new(screen), &Arc::default());
+            let frame = preview.draw(&request.unwrap());
+            let mut scene = Scene::new();
+            let layout = Layout::create(&resources, &path).unwrap();
+            scene.push(layout, &resources, Vec2::default());
+            let mut target = Target::new(frame.width, frame.height);
+            scene.render(&mut target);
+            assert!(target.pixels() == frame.pixels, "{} {path}", file.display());
+            drawn += 1;
+        }
+    }
+    println!("{drawn} layouts drawn");
+    assert!(drawn > 0);
 }

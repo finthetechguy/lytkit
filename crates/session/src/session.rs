@@ -8,6 +8,7 @@ use lytkit_build::{Archive, FileSize};
 use lytkit_format::{Animation, Layout};
 
 use crate::change::encode;
+use crate::files::Stored;
 use crate::history::{Content, Files, History, Step};
 use crate::{Change, Error};
 
@@ -63,7 +64,8 @@ impl FileKind {
 #[derive(Debug)]
 pub struct Session {
     archive: Archive,
-    changed: Files,
+    pub(crate) stored: Arc<Stored>,
+    pub(crate) changed: Files,
     history: History,
     // Layouts and animations from the archive that were read before.
     read: RefCell<Files>,
@@ -72,8 +74,10 @@ pub struct Session {
 impl Session {
     /// Opens an archive file, plain or compressed.
     pub fn open(data: &[u8]) -> Result<Session, Error> {
+        let archive = Archive::read(data)?;
         Ok(Session {
-            archive: Archive::read(data)?,
+            stored: Arc::new(Stored::new(&archive.files)),
+            archive,
             changed: Files::new(),
             history: History::default(),
             read: RefCell::default(),
@@ -100,7 +104,7 @@ impl Session {
     pub fn bytes(&self, path: &str) -> Result<Arc<[u8]>, Error> {
         match self.changed.get(path) {
             Some(content) => encode(path, content),
-            None => self.stored(path).map(Arc::from),
+            None => self.stored(path).cloned(),
         }
     }
 
@@ -253,9 +257,9 @@ impl Session {
         Ok(archive)
     }
 
-    fn stored(&self, path: &str) -> Result<&[u8], Error> {
-        let file = self.archive.files.file(path);
-        file.map(|f| f.data.as_slice())
+    fn stored(&self, path: &str) -> Result<&Arc<[u8]>, Error> {
+        self.stored
+            .get(path)
             .ok_or_else(|| Error::NoFile(path.into()))
     }
 

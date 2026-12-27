@@ -524,7 +524,7 @@ fn animates(animation: &Animation, name: &str) -> bool {
         .any(|(e, n)| e.target == AnimTarget::Pane && n == name)
 }
 
-fn stem(path: &str) -> &str {
+pub(crate) fn stem(path: &str) -> &str {
     let file = path.rsplit('/').next().unwrap_or(path);
     file.rsplit_once('.').map_or(file, |(stem, _)| stem)
 }

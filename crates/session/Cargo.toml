@@ -14,6 +14,8 @@ lytkit-archive.workspace = true
 lytkit-build.workspace = true
 lytkit-convert.workspace = true
 lytkit-format.workspace = true
+lytkit-render.workspace = true
+lytkit-runtime.workspace = true
 
 [dev-dependencies]
 lytkit-testkit.workspace = true
