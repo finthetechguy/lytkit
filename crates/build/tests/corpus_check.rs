@@ -1,5 +1,5 @@
-//! The corpus has no broken references beyond the ones listed in `known-warnings.txt`, and no Wii U
-//! archive lacks a texture.
+//! The corpus has no broken references beyond the ones listed in `known-warnings.txt`, apart from
+//! fonts in Wii U archives.
 
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
@@ -50,14 +50,11 @@ fn check_cafe(
         return 0;
     }
     let files = read_files(&raw).unwrap();
+    // Most Wii U software keeps its fonts in other places.
+    let warnings = check(&files).into_iter();
     bad.extend(
-        check(&files)
-            .iter()
-            .filter(|w| {
-                !["font", "group", "pane"]
-                    .iter()
-                    .any(|k| w.message.starts_with(k))
-            })
+        warnings
+            .filter(|w| !w.message.starts_with("font"))
             .map(|w| format!("{name}: {w}")),
     );
     let inner = files.files().into_iter();
@@ -67,14 +64,17 @@ fn check_cafe(
 }
 
 #[test]
-fn corpus_cafe_textures() {
+fn corpus_cafe_references() {
     let dir = require_corpus!();
     let (mut count, mut seen, mut bad) = (0, HashSet::new(), Vec::new());
     for path in files_with_ext(&dir.join("wiiu"), &["arc", "sarc", "szs", "lyarc", "pack"]) {
         let data = fs::read(&path).unwrap();
-        count += check_cafe(&path.to_string_lossy(), &data, &mut seen, &mut bad);
+        let name = path.strip_prefix(&dir).unwrap_or(&path).to_string_lossy();
+        count += check_cafe(&name.replace('\\', "/"), &data, &mut seen, &mut bad);
     }
     println!("{count} archives");
+    let known = fs::read_to_string(dir.join("known-warnings.txt")).unwrap_or_default();
+    bad.retain(|w| !known.lines().any(|k| k == w));
     assert!(
         bad.is_empty(),
         "{} warnings:\n{}",

@@ -143,3 +143,25 @@ fn a_cafe_file_that_does_not_parse_warns() {
     darc.add("anim/bad.bflan", vec![1]).unwrap();
     assert_eq!(check(&darc).len(), 2);
 }
+
+#[test]
+fn cafe_animations_are_checked_by_full_name() {
+    let mut darc = cafe_archive();
+    let long = [fixtures::CAFE_PANE, fixtures::CAFE_GROUP];
+    let all = messages(&darc);
+    for name in long {
+        let quoted = format!("`{name}`");
+        assert!(all.iter().any(|m| m.contains(&quoted)), "{all:?}");
+    }
+    let path = paths(&darc, ".bflyt")[0].clone();
+    let mut layout = Layout::read(&darc.file(&path).unwrap().data).unwrap();
+    let pane = &mut layout.pane_mut("P_Picture").unwrap().pane;
+    pane.set_name(fixtures::CAFE_PANE).unwrap();
+    layout.cafe_root_group_mut().unwrap().children[0].name =
+        FixedName::new(fixtures::CAFE_GROUP).unwrap();
+    darc.replace(&path, layout.write().unwrap()).unwrap();
+    let all = messages(&darc);
+    for name in ["P_LongPaneName", "G_LongGroupName"] {
+        assert!(!all.iter().any(|m| m.contains(name)), "{all:?}");
+    }
+}

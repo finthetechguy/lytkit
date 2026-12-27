@@ -78,12 +78,9 @@ pub fn check_with(darc: &Darc, shared: &[&Darc]) -> Vec<Warning> {
     }
 
     for (path, animation) in animations {
-        if let Some(tag) = animation.tag() {
-            for group in &tag.groups {
-                let name = group.name.to_string();
-                if !groups.contains(&name) {
-                    warn(path, format!("group `{name}` is not in any layout"));
-                }
+        for name in animation.group_names() {
+            if !groups.contains(&name) {
+                warn(path, format!("group `{name}` is not in any layout"));
             }
         }
         let Some(info) = animation.info() else {
@@ -92,9 +89,8 @@ pub fn check_with(darc: &Darc, shared: &[&Darc]) -> Vec<Warning> {
         for name in info.textures.iter().filter(|n| !found(n)) {
             warn(path, format!("texture `{name}` is not in the archive"));
         }
-        for entry in info.entries.iter().filter(|e| e.target == AnimTarget::Pane) {
-            let name = entry.name.to_string();
-            if !panes.contains(&name) {
+        for (entry, name) in info.entries.iter().zip(animation.entry_names()) {
+            if entry.target == AnimTarget::Pane && !panes.contains(&name) {
                 warn(path, format!("pane `{name}` is not in any layout"));
             }
         }
