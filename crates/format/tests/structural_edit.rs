@@ -178,6 +178,23 @@ fn add_remove_reparent_reorder_panes() {
 }
 
 #[test]
+fn failed_reparent_keeps_the_layout() {
+    let mut lyt = base_layout();
+    let before = lyt.clone();
+    assert!(lyt.reparent_pane("P_A", "P_B", Some(1)).is_err());
+    assert_eq!(lyt, before);
+
+    // The index counts the children without the moved pane.
+    let count = lyt.root_pane().unwrap().children.len();
+    assert!(lyt.reparent_pane("P_A", "RootPane", Some(count)).is_err());
+    assert_eq!(lyt, before);
+    lyt.reparent_pane("P_A", "RootPane", Some(count - 1))
+        .unwrap();
+    let last = lyt.root_pane().unwrap().children.last().unwrap();
+    assert_eq!(last.pane.name, "P_A");
+}
+
+#[test]
 fn add_and_remove_materials_with_index_fixup() {
     let mut lyt = base_layout();
     assert!(lyt.add_material(make_material("M_0", 0)).is_err());

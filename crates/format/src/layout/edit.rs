@@ -56,6 +56,8 @@ impl Layout {
     }
 
     /// Moves `name` under `new_parent` at `index` (or at the end when `None`).
+    ///
+    /// `index` counts the children of `new_parent` without the moved pane. An error leaves the layout as it was.
     pub fn reparent_pane(
         &mut self,
         name: &str,
@@ -74,18 +76,20 @@ impl Layout {
         if node.find(new_parent).is_some() {
             return Err(Error::invalid("cannot reparent pane into itself", 0));
         }
-        if root.find(new_parent).is_none() {
-            return Err(Error::invalid("target parent pane not found", 0));
-        }
-        let removed = self.remove_pane(name)?;
-        let target = self
-            .pane_mut(new_parent)
+        let target = root
+            .find(new_parent)
             .ok_or_else(|| Error::invalid("target parent pane not found", 0))?;
-        let at = index.unwrap_or(target.children.len());
-        if at > target.children.len() {
+        let others = target.children.iter().filter(|c| c.pane.name != name);
+        let count = others.count();
+        let at = index.unwrap_or(count);
+        if at > count {
             return Err(Error::invalid("pane index out of range", 0));
         }
-        target.children.insert(at, removed);
+        let removed = self.remove_pane(name)?;
+        self.pane_mut(new_parent)
+            .ok_or_else(|| Error::invalid("target parent pane not found", 0))?
+            .children
+            .insert(at, removed);
         Ok(())
     }
 
