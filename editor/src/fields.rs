@@ -47,6 +47,8 @@ pub(crate) fn color(ui: &mut egui::Ui, label: &str, value: &mut Rgba) -> bool {
     // The text is kept while it is typed, since a half typed color is not a color.
     let id = ui.make_persistent_id(("color text", label));
     let typed = ui.data(|d| d.get_temp::<String>(id));
+    // An undo changes the color while the text is still there.
+    let typed = typed.filter(|text| parse_color(text).is_none_or(|color| color == old));
     let written = format!("{:02X}{:02X}{:02X}{:02X}", old.r, old.g, old.b, old.a);
     let mut text = typed.unwrap_or(written);
     let field = TextEdit::singleline(&mut text)

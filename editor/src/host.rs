@@ -1,6 +1,7 @@
 //! Files from outside the editor: dialogs, dropped files and files on disk.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui;
@@ -16,11 +17,35 @@ pub struct OpenedFile {
     pub data: Vec<u8>,
 }
 
+/// An archive to write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Save {
+    /// The new file. Without a path, the user chooses where it goes.
+    pub file: OpenedFile,
+    /// What the file on disk should still hold. Without this, any file is replaced.
+    pub expected: Option<Arc<[u8]>>,
+    /// Names the archive and the state of its edits.
+    pub ticket: Ticket,
+}
+
+/// Names an open archive and the state of its edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ticket {
+    pub(crate) document: u64,
+    pub(crate) state: u64,
+}
+
 /// The answer to a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
     /// An archive to edit.
     Opened(OpenedFile),
+    /// An archive was written.
+    Saved(OpenedFile, Ticket),
+    /// Nothing was written, since the file on disk is not the expected one.
+    Conflict(Save),
+    /// The user chose no place to save to.
+    Cancelled,
     /// A file could not be read or written.
     Failed(String),
 }
@@ -51,6 +76,9 @@ impl Replies {
 pub trait Host {
     /// Lets the user choose an archive to edit.
     fn open(&mut self, replies: Replies);
+
+    /// Writes an archive, and lets the user choose where if it has no path.
+    fn save(&mut self, save: Save, replies: Replies);
 }
 
 /// The dialogs of the desktop or the browser.
@@ -77,6 +105,36 @@ impl Host for SystemHost {
                 path: None,
                 data: file.read().await,
             }));
+        });
+    }
+
+    fn save(&mut self, mut save: Save, replies: Replies) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if save.file.path.is_some() {
+            replies.send(write(save));
+            return;
+        }
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_file_name(&save.file.name)
+            .save_file();
+        run(async move {
+            let Some(target) = dialog.await else {
+                replies.send(Reply::Cancelled);
+                return;
+            };
+            save.file.name = target.file_name();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                // The dialog asked before it replaced a file.
+                save.file.path = Some(target.path().to_path_buf());
+                save.expected = None;
+                replies.send(write(save));
+            }
+            #[cfg(target_arch = "wasm32")]
+            replies.send(match target.write(&save.file.data).await {
+                Ok(()) => Reply::Saved(save.file, save.ticket),
+                Err(error) => Reply::Failed(format!("{}: {error}", save.file.name)),
+            });
         });
     }
 }
@@ -124,6 +182,61 @@ pub fn read(path: PathBuf, name: String) -> Reply {
         }),
         Err(error) => Reply::Failed(format!("{}: {error}", path.display())),
     }
+}
+
+/// Writes an archive to its path, unless the file there is not the expected one.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write(save: Save) -> Reply {
+    let Some(path) = &save.file.path else {
+        return Reply::Failed(format!("{}: no path to save to", save.file.name));
+    };
+    if let Some(expected) = &save.expected {
+        match std::fs::read(path) {
+            Ok(data) if data != **expected => return Reply::Conflict(save),
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Reply::Failed(format!("{}: {error}", path.display()));
+            }
+            _ => {}
+        }
+    }
+    match replace(path, &save.file.data) {
+        Ok(()) => Reply::Saved(save.file, save.ticket),
+        Err(error) => Reply::Failed(format!("{}: {error}", path.display())),
+    }
+}
+
+/// Replaces a file in one step, so that a failure leaves the old file as it was.
+#[cfg(not(target_arch = "wasm32"))]
+fn replace(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::{Error, Write};
+    // A link stays a link, and the file that it names is replaced.
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::other("not a file name"))?;
+    let mut temporary = std::ffi::OsString::from(".");
+    temporary.push(name);
+    temporary.push(format!(".{}.tmp", std::process::id()));
+    let temporary = path.with_file_name(temporary);
+    let mut file = std::fs::File::create_new(&temporary)?;
+    let written = (|| {
+        file.write_all(data)?;
+        file.sync_all()?;
+        drop(file);
+        if std::fs::read(&temporary)? != data {
+            return Err(Error::other(
+                "the written file does not hold the saved data",
+            ));
+        }
+        if let Ok(old) = std::fs::metadata(&path) {
+            std::fs::set_permissions(&temporary, old.permissions())?;
+        }
+        std::fs::rename(&temporary, &path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
 }
 
 #[cfg(not(target_arch = "wasm32"))]

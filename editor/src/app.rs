@@ -2,13 +2,53 @@
 
 use std::sync::mpsc::Receiver;
 
-use eframe::egui;
+use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, ViewportCommand};
 use lytkit_session::Frame;
 
 use crate::canvas::Canvas;
-use crate::host::{Host, OpenedFile, Replies, Reply, read_dropped};
+use crate::host::{Host, OpenedFile, Replies, Reply, Save, Ticket, read_dropped};
 use crate::properties::Properties;
 use crate::{Document, tree};
+
+const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+const SAVE_AS: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S);
+const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+const REDO: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
+const REDO_2: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
+
+/// What the user can do from a menu or with a shortcut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Open,
+    Save,
+    SaveAs,
+    Undo,
+    Redo,
+}
+
+/// What happens after the unsaved changes are saved or given up.
+#[derive(Debug, Clone)]
+enum Next {
+    Open(OpenedFile),
+    Close,
+}
+
+/// A question that has to be answered first.
+#[derive(Debug, Clone)]
+enum Question {
+    Unsaved(Next),
+    Conflict(Save),
+}
+
+/// A message at the bottom of the window.
+#[derive(Debug, Clone)]
+struct Message {
+    text: String,
+    error: bool,
+}
 
 /// The editor.
 pub struct Editor {
@@ -20,7 +60,12 @@ pub struct Editor {
     opened: u64,
     canvas: Canvas,
     properties: Properties,
-    error: Option<String>,
+    message: Option<Message>,
+    question: Option<Question>,
+    // What to do once the save that was asked for is done.
+    after_save: Option<Next>,
+    closing: bool,
+    title: String,
 }
 
 impl Editor {
@@ -35,7 +80,11 @@ impl Editor {
             opened: 0,
             canvas: Canvas::new(context),
             properties: Properties::default(),
-            error: None,
+            message: None,
+            question: None,
+            after_save: None,
+            closing: false,
+            title: String::new(),
         }
     }
 
@@ -69,9 +118,20 @@ impl Editor {
         self.canvas.window_position(pixel)
     }
 
-    /// The message that is shown.
+    /// The error that is shown.
     pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+        let message = self.message.as_ref().filter(|m| m.error);
+        message.map(|m| m.text.as_str())
+    }
+
+    fn fail(&mut self, text: String) {
+        self.message = Some(Message { text, error: true });
+    }
+
+    fn is_changed(&self) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|d| d.session.is_changed())
     }
 
     fn open(&mut self, file: OpenedFile) {
@@ -81,9 +141,9 @@ impl Editor {
                 self.document = Some(document);
                 self.properties = Properties::default();
                 self.opened += 1;
-                self.error = None;
+                self.message = None;
             }
-            Err(error) => self.error = Some(format!("{name}: {error}")),
+            Err(error) => self.fail(format!("{name}: {error}")),
         }
     }
 
@@ -91,26 +151,247 @@ impl Editor {
         for file in ui.input(|i| i.raw.dropped_files.clone()) {
             read_dropped(file, self.replies.clone());
         }
-        while let Ok(reply) = self.received.try_recv() {
+        // A file waits until the open question is answered.
+        while self.question.is_none()
+            && let Ok(reply) = self.received.try_recv()
+        {
             match reply {
-                Reply::Opened(file) => self.open(file),
-                Reply::Failed(message) => self.error = Some(message),
+                Reply::Opened(file) => self.ask_if_changed(ui, Next::Open(file)),
+                Reply::Saved(file, ticket) => self.saved(ui, file, ticket),
+                Reply::Conflict(save) => self.question = Some(Question::Conflict(save)),
+                Reply::Cancelled => self.after_save = None,
+                Reply::Failed(text) => {
+                    self.after_save = None;
+                    self.fail(text);
+                }
+            }
+        }
+    }
+
+    fn ask_if_changed(&mut self, ui: &egui::Ui, next: Next) {
+        if self.is_changed() {
+            self.question = Some(Question::Unsaved(next));
+        } else {
+            self.go_on(ui, next);
+        }
+    }
+
+    fn go_on(&mut self, ui: &egui::Ui, next: Next) {
+        match next {
+            Next::Open(file) => self.open(file),
+            Next::Close => {
+                self.closing = true;
+                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+
+    /// Saves to the file that was opened, or to a place that the user chooses.
+    fn save(&mut self, choose: bool) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        self.properties.finish(document);
+        let data = match document.write() {
+            Ok(data) => data,
+            Err(error) => {
+                self.after_save = None;
+                self.fail(format!("The archive was not saved: {error}"));
+                return;
+            }
+        };
+        let path = document.path.clone().filter(|_| !choose);
+        let save = Save {
+            expected: path.as_ref().map(|_| document.stored.clone()),
+            file: OpenedFile {
+                name: document.name.clone(),
+                path,
+                data,
+            },
+            ticket: Ticket {
+                document: self.opened,
+                state: document.session.state(),
+            },
+        };
+        self.host.save(save, self.replies.clone());
+    }
+
+    fn saved(&mut self, ui: &egui::Ui, file: OpenedFile, ticket: Ticket) {
+        let next = self.after_save.take();
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        if ticket.document != self.opened {
+            return;
+        }
+        let mut text = format!("Saved {}.", file.name);
+        (document.name, document.path) = (file.name, file.path);
+        document.stored = file.data.into();
+        // An edit made while the user chose a place is not saved.
+        if document.session.state() == ticket.state {
+            document.session.mark_saved();
+        }
+        let grown = document.grown();
+        if !grown.is_empty() {
+            text += " These files are now larger, and some software has a fixed amount of memory for them:\n";
+            text += &grown.join("\n");
+        }
+        self.message = Some(Message { text, error: false });
+        if let Some(next) = next {
+            self.ask_if_changed(ui, next);
+        }
+    }
+
+    fn act(&mut self, action: Action) {
+        match action {
+            Action::Open => self.host.open(self.replies.clone()),
+            Action::Save if self.is_changed() => self.save(false),
+            Action::Save => {}
+            Action::SaveAs => self.save(true),
+            Action::Undo | Action::Redo => {
+                let Some(document) = &mut self.document else {
+                    return;
+                };
+                self.properties.finish(document);
+                if action == Action::Undo {
+                    document.session.undo();
+                } else {
+                    document.session.redo();
+                }
+            }
+        }
+    }
+
+    fn shortcuts(&mut self, ui: &egui::Ui) {
+        // The longer shortcuts come first, since the others ignore the shift key.
+        for (shortcut, action) in [
+            (SAVE_AS, Action::SaveAs),
+            (REDO, Action::Redo),
+            (REDO_2, Action::Redo),
+            (OPEN, Action::Open),
+            (SAVE, Action::Save),
+            (UNDO, Action::Undo),
+        ] {
+            if ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
+                self.act(action);
             }
         }
     }
 
     fn menu(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = None;
+        let mut item = |ui: &mut egui::Ui, text: String, shortcut, enabled, action| {
+            let button = egui::Button::new(text).shortcut_text(ui.ctx().format_shortcut(shortcut));
+            if ui.add_enabled(enabled, button).clicked() {
+                chosen = Some(action);
+                ui.close();
+            }
+        };
+        let session = self.document.as_ref().map(|d| &d.session);
+        let changed = session.is_some_and(|s| s.is_changed());
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
-                if ui.button("Open…").clicked() {
-                    self.host.open(self.replies.clone());
-                    ui.close();
-                }
+                item(ui, "Open…".into(), &OPEN, true, Action::Open);
+                item(ui, "Save".into(), &SAVE, changed, Action::Save);
+                let any = session.is_some();
+                item(ui, "Save as…".into(), &SAVE_AS, any, Action::SaveAs);
+            });
+            ui.menu_button("Edit", |ui| {
+                let undo = session.and_then(|s| s.undo_label());
+                let redo = session.and_then(|s| s.redo_label());
+                let text = |verb: &str, label: Option<&str>| match label {
+                    Some(label) => format!("{verb}: {label}"),
+                    None => verb.into(),
+                };
+                item(ui, text("Undo", undo), &UNDO, undo.is_some(), Action::Undo);
+                item(ui, text("Redo", redo), &REDO, redo.is_some(), Action::Redo);
             });
             if let Some(document) = &self.document {
                 ui.separator();
                 ui.label(&document.name);
+                if changed {
+                    ui.weak("Not saved");
+                }
             }
+        });
+        if let Some(action) = chosen {
+            self.act(action);
+        }
+    }
+
+    fn update_title(&mut self, ui: &egui::Ui) {
+        let mark = if self.is_changed() { "*" } else { "" };
+        let title = match &self.document {
+            Some(document) => format!("{}{mark} - lytkit editor", document.name),
+            None => "lytkit editor".into(),
+        };
+        if self.title != title {
+            ui.ctx()
+                .send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
+    fn ask(&mut self, ui: &egui::Ui) {
+        let Some(question) = self.question.clone() else {
+            return;
+        };
+        let (text, choices) = match &question {
+            Question::Unsaved(_) => (
+                "The archive has changes that are not saved.",
+                ["Save changes", "Discard changes", "Cancel"],
+            ),
+            Question::Conflict(_) => (
+                "Another program changed this file since it was opened.",
+                ["Replace the file", "Save to another file…", "Cancel"],
+            ),
+        };
+        let modal = egui::Modal::new(egui::Id::unique("question")).show(ui.ctx(), |ui| {
+            ui.set_max_width(420.0);
+            ui.label(text);
+            ui.add_space(8.0);
+            let buttons = ui.horizontal(|ui| choices.map(|text| ui.button(text).clicked()));
+            buttons.inner.iter().position(|&clicked| clicked)
+        });
+        let answer = match modal.inner {
+            None if modal.should_close() => 2,
+            None => return,
+            Some(answer) => answer,
+        };
+        self.question = None;
+        match (question, answer) {
+            (Question::Unsaved(next), 0) => {
+                self.after_save = Some(next);
+                self.save(false);
+            }
+            (Question::Unsaved(next), 1) => self.go_on(ui, next),
+            (Question::Conflict(mut save), 0) => {
+                save.expected = None;
+                self.host.save(save, self.replies.clone());
+            }
+            (Question::Conflict(_), 1) => self.save(true),
+            _ => self.after_save = None,
+        }
+        ui.ctx().request_repaint();
+    }
+
+    fn show_message(&mut self, ui: &mut egui::Ui) {
+        let Some(message) = self.message.clone() else {
+            return;
+        };
+        egui::Panel::bottom("message").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Dismiss").clicked() {
+                    self.message = None;
+                }
+                let text = egui::RichText::new(message.text);
+                let color = ui.visuals().error_fg_color;
+                ui.label(if message.error {
+                    text.color(color)
+                } else {
+                    text
+                });
+            });
         });
     }
 }
@@ -118,17 +399,24 @@ impl Editor {
 impl eframe::App for Editor {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.receive(ui);
-        egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
-        if let Some(error) = self.error.clone() {
-            egui::Panel::bottom("error").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("Dismiss").clicked() {
-                        self.error = None;
-                    }
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                });
-            });
+        let close = ui.input(|i| i.viewport().close_requested());
+        if close && !self.closing && self.is_changed() {
+            ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+            self.question = Some(Question::Unsaved(Next::Close));
         }
+        if self.question.is_none() {
+            self.shortcuts(ui);
+        }
+        self.update_title(ui);
+        egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
+        self.show_message(ui);
+        self.show_document(ui);
+        self.ask(ui);
+    }
+}
+
+impl Editor {
+    fn show_document(&mut self, ui: &mut egui::Ui) {
         let Some(document) = &mut self.document else {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.vertical_centered(|ui| {
@@ -152,17 +440,17 @@ impl eframe::App for Editor {
                         tree::panes(ui, document);
                     });
             });
+        let mut failed = None;
         egui::Panel::right("properties")
             .default_size(300.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if let Err(error) = self.properties.show(ui, document) {
-                            self.error = Some(error);
-                        }
-                    });
+                    .show(ui, |ui| failed = self.properties.show(ui, document).err());
             });
         egui::CentralPanel::default().show(ui, |ui| self.canvas.show(ui, self.opened, document));
+        if let Some(error) = failed {
+            self.fail(error);
+        }
     }
 }

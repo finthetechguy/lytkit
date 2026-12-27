@@ -18,6 +18,8 @@ pub struct Document {
     pub name: String,
     /// Where the file is on disk.
     pub path: Option<PathBuf>,
+    /// The file as it was last read or written.
+    pub(crate) stored: Arc<[u8]>,
     /// Path of the layout that is shown.
     pub layout: Option<String>,
     /// Name of the selected pane.
@@ -35,6 +37,7 @@ impl Document {
             session: Session::open(&file.data)?,
             name: file.name,
             path: file.path,
+            stored: file.data.into(),
             layout: None,
             pane: None,
             screen: Screen::Top,
@@ -62,6 +65,20 @@ impl Document {
         }
         self.layout = Some(path);
         self.pane = None;
+    }
+
+    /// The archive file with all edits, after a check that it opens again.
+    pub fn write(&self) -> Result<Vec<u8>, Error> {
+        let data = self.session.write()?;
+        Session::open(&data)?;
+        Ok(data)
+    }
+
+    /// The files that are larger than in the archive that was opened.
+    pub fn grown(&self) -> Vec<String> {
+        let changes = self.session.changes().unwrap_or_default().into_iter();
+        let grown = changes.filter(|file| file.old.is_some_and(|old| file.new > old));
+        grown.map(|file| file.to_string()).collect()
     }
 
     /// Selects a pane, and shows it in the tree.

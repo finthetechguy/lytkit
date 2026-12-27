@@ -85,7 +85,7 @@ fn shows_another_layout_and_archive() {
     assert_eq!((frame.width, frame.height), screen.size());
 
     click(&mut harness, "File");
-    click(&mut harness, "Open…");
+    click_item(&mut harness, "Open…");
     let editor = harness.state();
     assert_eq!(editor.document().unwrap().name, "visible.arc");
     let frame = editor.frame().unwrap();
@@ -101,13 +101,13 @@ fn a_bad_file_keeps_the_open_archive() {
     ]);
     click(&mut harness, "Open archive");
     click(&mut harness, "File");
-    click(&mut harness, "Open…");
+    click_item(&mut harness, "Open…");
     let editor = harness.state();
     assert!(editor.error().unwrap().starts_with("bad.arc: "));
     assert_eq!(editor.document().unwrap().name, "visible.arc");
 
     click(&mut harness, "File");
-    click(&mut harness, "Open…");
+    click_item(&mut harness, "Open…");
     assert_eq!(harness.state().error(), Some("gone.arc: not found"));
     click(&mut harness, "Dismiss");
     assert_eq!(harness.state().error(), None);

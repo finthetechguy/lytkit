@@ -2,23 +2,41 @@
 
 #![allow(dead_code, reason = "each test program uses some of these")]
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use lytkit_editor::Editor;
-use lytkit_editor::host::{Host, OpenedFile, Replies, Reply};
+use lytkit_editor::host::{Host, OpenedFile, Replies, Reply, Save, write};
 use lytkit_testkit::fixtures;
 
-/// Answers each request with the next of some replies, in place of a dialog.
-pub(crate) struct FakeHost(pub(crate) Vec<Reply>);
+/// Answers in place of the dialogs, and writes to the disk like the desktop.
+#[derive(Default)]
+pub(crate) struct FakeHost {
+    /// The replies to requests to open a file, in order.
+    pub(crate) open: Vec<Reply>,
+    /// The places that the user chooses to save to, in order. `None` cancels.
+    pub(crate) places: Vec<Option<PathBuf>>,
+}
 
 impl Host for FakeHost {
     fn open(&mut self, replies: Replies) {
-        if !self.0.is_empty() {
-            replies.send(self.0.remove(0));
+        if !self.open.is_empty() {
+            replies.send(self.open.remove(0));
         }
+    }
+
+    fn save(&mut self, mut save: Save, replies: Replies) {
+        if save.file.path.is_none() {
+            let Some(place) = self.places.remove(0) else {
+                return replies.send(Reply::Cancelled);
+            };
+            save.file.name = place.file_name().unwrap().to_str().unwrap().into();
+            save.file.path = Some(place);
+        }
+        replies.send(write(save));
     }
 }
 
@@ -35,11 +53,18 @@ pub(crate) fn fixture(name: &str) -> Vec<u8> {
     files.into_iter().find(|(n, _)| n == name).unwrap().1
 }
 
-pub(crate) fn start(replies: Vec<Reply>) -> Harness<'static, Editor> {
+pub(crate) fn start(open: Vec<Reply>) -> Harness<'static, Editor> {
+    start_with(FakeHost {
+        open,
+        ..FakeHost::default()
+    })
+}
+
+pub(crate) fn start_with(host: FakeHost) -> Harness<'static, Editor> {
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1000.0, 1000.0))
         .with_max_steps(100)
-        .build_eframe(|context| Editor::new(&context.egui_ctx, Box::new(FakeHost(replies))));
+        .build_eframe(|context| Editor::new(&context.egui_ctx, Box::new(host)));
     run(&mut harness);
     harness
 }
@@ -101,5 +126,11 @@ pub(crate) fn press_at(
         });
         harness.run();
     }
+    run(harness);
+}
+
+/// Clicks a menu item, whose name ends with its shortcut.
+pub(crate) fn click_item(harness: &mut Harness<'_, Editor>, label: &str) {
+    harness.get_by_label_contains(label).click();
     run(harness);
 }

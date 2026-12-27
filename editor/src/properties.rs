@@ -14,6 +14,13 @@ pub(crate) struct Properties {
 }
 
 impl Properties {
+    /// Ends the open undo step.
+    pub(crate) fn finish(&mut self, document: &mut Document) {
+        if self.open.take().is_some() {
+            document.session.end_gesture();
+        }
+    }
+
     /// Shows the fields and applies a change.
     pub(crate) fn show(
         &mut self,
@@ -34,8 +41,8 @@ impl Properties {
 
         let still = ui.input(|i| i.pointer.any_down()) || ui.ctx().egui_wants_keyboard_input();
         let Some(label) = changed else {
-            if !still && self.open.take().is_some() {
-                document.session.end_gesture();
+            if !still {
+                self.finish(document);
             }
             return Ok(());
         };
