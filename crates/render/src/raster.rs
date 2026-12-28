@@ -110,26 +110,28 @@ pub fn draw_triangle<S: Shader + ?Sized>(
 
     let gradients = [0, 1, 2].map(|set| gradient(v0, v1, v2, set));
     let inv_area = 1.0 / area;
-    let top_left = [
-        is_top_left(p1, p2),
-        is_top_left(p2, p0),
-        is_top_left(p0, p1),
-    ];
+    // Evaluate a shared edge in the same direction on both sides so rounding cannot open a seam.
+    let edges = [(p1, p2), (p2, p0), (p0, p1)].map(|(a, b)| {
+        if is_top_left(a, b) {
+            (a, b, true)
+        } else {
+            (b, a, false)
+        }
+    });
 
     let rounding = shader.color_rounding();
     for y in min_y..=max_y {
         let py = y as f32 + 0.5;
         for x in min_x..=max_x {
             let p = [x as f32 + 0.5, py];
-            let e = [edge(p1, p2, p), edge(p2, p0, p), edge(p0, p1, p)];
-            if e.iter().any(|&v| v < 0.0) {
+            if edges
+                .iter()
+                .any(|&(a, b, inclusive)| (edge(a, b, p) >= 0.0) != inclusive)
+            {
                 continue;
             }
-            if (0..3).any(|i| e[i] == 0.0 && !top_left[i]) {
-                continue;
-            }
-            let w0 = e[0] * inv_area;
-            let w1 = e[1] * inv_area;
+            let w0 = edge(p1, p2, p) * inv_area;
+            let w1 = edge(p2, p0, p) * inv_area;
             let w2 = 1.0 - w0 - w1;
             let lerp = |a: f32, b: f32, c: f32| a * w0 + b * w1 + c * w2;
             let color = [0, 1, 2, 3]
@@ -321,6 +323,18 @@ mod tests {
             for x in 0..64 {
                 let inside = (3..60).contains(&x) && (3..60).contains(&y);
                 assert_eq!(t.pixel(x, y)[0], u8::from(inside), "pixel {x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn fractional_diagonal_has_single_coverage() {
+        let mut t = Target::new(32, 32);
+        let q = rect(0.56, 0.3, 30.44, 30.7, [WHITE; 4]);
+        draw_quad(&mut t, &Count, &q);
+        for y in 0..31 {
+            for x in 1..30 {
+                assert_eq!(t.pixel(x, y)[0], 1, "pixel {x},{y}");
             }
         }
     }
