@@ -114,11 +114,19 @@ impl BlendState {
 
     /// The new target value after blending `src` over `dst`.
     pub fn blend(&self, src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
+        if self.color == BlendMode::DEFAULT && self.alpha == BlendMode::DEFAULT {
+            return alpha_blend(src, dst);
+        }
         [0, 1, 2, 3].map(|c| {
             let mode = if c == 3 { &self.alpha } else { &self.color };
             channel(mode, src, dst, c)
         })
     }
+}
+
+pub(crate) fn alpha_blend(src: [u8; 4], dst: [u8; 4]) -> [u8; 4] {
+    let a = u32::from(src[3]);
+    [0, 1, 2, 3].map(|c| div255(u32::from(src[c]) * a + u32::from(dst[c]) * (255 - a)) as u8)
 }
 
 /// Gives the factors of an older file the numbers in [`factor`].

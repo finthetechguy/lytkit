@@ -154,6 +154,12 @@ impl TextureImage {
         })
     }
 
+    pub(crate) fn is_white(&self) -> bool {
+        self.texels.len() <= 4096
+            && self.bc5.is_empty()
+            && self.texels.iter().all(|&t| t == [255; 4])
+    }
+
     /// Width of the image, without padding.
     pub fn width(&self) -> usize {
         self.width
@@ -296,6 +302,9 @@ fn is_linear(filter: Filter) -> bool {
 
 fn wrap_index(i: i64, size: usize, mode: Wrap) -> usize {
     let size = size as i64;
+    if (0..size).contains(&i) {
+        return i as usize;
+    }
     let i = match mode {
         Wrap::Repeat => i.rem_euclid(size),
         Wrap::Mirror => {
@@ -348,19 +357,21 @@ impl Sampler {
         self.sample_rounded(frag, ColorRounding::Nearest)
     }
 
-    pub(crate) fn sample_shifted_f32(&self, frag: &Fragment, shift: [f32; 2]) -> [f32; 4] {
+    pub(crate) fn sample_shifted_f32(
+        &self,
+        mut uv: [f32; 2],
+        mut g: Gradient,
+        shift: [f32; 2],
+    ) -> [f32; 4] {
         let Some(image) = &self.image else {
             return [0.0; 4];
         };
-        let set = self.uv_set.min(2);
-        let mut uv = frag.uv[set];
-        let mut g = frag.gradients[set];
         if let Some(m) = &self.matrix {
             let p = m.apply(lytkit_format::Vec2::new(uv[0], uv[1]));
             uv = [p.x, p.y];
             g = transform_gradient(m, g);
         }
-        let filter = if texels_per_pixel(g, image) <= 1.0001 {
+        let filter = if self.mag_filter == self.min_filter || texels_per_pixel(g, image) <= 1.0001 {
             self.mag_filter
         } else {
             self.min_filter
@@ -380,7 +391,7 @@ impl Sampler {
             uv = [p.x, p.y];
             g = transform_gradient(m, g);
         }
-        let filter = if texels_per_pixel(g, image) <= 1.0001 {
+        let filter = if self.mag_filter == self.min_filter || texels_per_pixel(g, image) <= 1.0001 {
             self.mag_filter
         } else {
             self.min_filter

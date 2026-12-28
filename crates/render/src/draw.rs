@@ -280,6 +280,9 @@ impl Draw<'_, '_> {
                     (quad[0].pos[1] + quad[2].pos[1]) * 0.5,
                 );
                 c.set_centers(screen, pane, scale);
+                if draw_rect(self.target, quad, c, &shader.samplers, &shader.blend) {
+                    return;
+                }
             }
             draw_quad(self.target, shader, quad);
         }
@@ -442,6 +445,73 @@ impl Draw<'_, '_> {
     }
 }
 
+// Flat rectangles with solid or screen-projected textures need no triangle interpolation.
+fn draw_rect(
+    target: &mut Target,
+    quad: &[Vertex; 4],
+    combiner: &crate::cafe::Combiner,
+    samplers: &[Sampler],
+    blend: &BlendState,
+) -> bool {
+    let [tl, tr, br, bl] = quad;
+    let [left, top] = tl.pos;
+    let [right, bottom] = br.pos;
+    if *blend != BlendState::default()
+        || tr.pos != [right, top]
+        || bl.pos != [left, bottom]
+        || left >= right
+        || top >= bottom
+        // Keep the products of pixel coordinates exact in both triangles.
+        || [left, top, right, bottom]
+            .iter()
+            .any(|&v| v.abs() > 2048.0 || v != v as i32 as f32)
+        || quad.iter().any(|v| v.color != tl.color)
+        || tl.color.iter().any(|&v| v != v as u8 as f32)
+    {
+        return false;
+    }
+    let color = tl.color.map(|v| v as u8);
+    let solid = combiner.solid(samplers);
+    if !(solid || samplers.len() == 1 && combiner.uses_projection()) {
+        return false;
+    }
+    if solid
+        && !samplers.is_empty()
+        && quad
+            .iter()
+            .flat_map(|v| v.uv)
+            .flatten()
+            .any(|v| !v.is_finite() || v.abs() > 4096.)
+    {
+        return false;
+    }
+    let flat = combiner.run_f32(color, &[]);
+    let width = target.width();
+    let start = (left as usize).min(width);
+    let end = (right as usize).min(width);
+    for y in top as usize..(bottom as usize).min(target.height()) {
+        let row = &mut target.pixels_mut()[(y * width + start) * 4..(y * width + end) * 4];
+        let pixels = row.as_chunks_mut::<4>().0;
+        if solid {
+            for dst in pixels {
+                *dst = crate::blend::alpha_blend(flat, *dst);
+            }
+        } else {
+            for (i, dst) in pixels.iter_mut().enumerate() {
+                let frag = Fragment {
+                    x: start + i,
+                    y,
+                    color,
+                    uv: [[0.; 2]; 3],
+                    gradients: Default::default(),
+                };
+                *dst = crate::blend::alpha_blend(combiner.shade(&frag, samplers), *dst);
+            }
+        }
+    }
+    true
+}
+
 /// Texture coordinates that cover the texture once.
 pub(crate) const UNIT_COORDS: TexCoords = TexCoords {
     top_left: Vec2::new(0.0, 0.0),
@@ -595,6 +665,64 @@ mod tests {
         let mut t = Target::for_screen(Screen::Top);
         Renderer::new(res).render(lyt, &mut t);
         t
+    }
+
+    #[test]
+    fn flat_rectangles_match_triangles() {
+        use lytkit_format::TextureFormat;
+        use lytkit_texture::Image;
+
+        let res = resources();
+        let mut file = fixtures::cafe_layout(0x0502_0000);
+        for projected in [false, true] {
+            let material = &mut file.materials_mut().unwrap()[1];
+            material.tex_coord_gens[0].source = if projected { 3 } else { 0 };
+            let extra = &mut file.cafe_materials_mut().unwrap().extra[1];
+            extra.projections = alloc::vec![([2., 1., 2., 1.], 0)];
+            let layout = Layout::new(Arc::new(file.clone()), "layout");
+            let mut shader = Renderer::new(&res).material_shader(&layout, 1).unwrap();
+            shader.blend = BlendState::default();
+            shader.samplers.truncate(1);
+            let mut image = Image {
+                width: 2,
+                height: 2,
+                pixels: alloc::vec![255; 16],
+            };
+            if projected {
+                image.pixels[..4].fill(0);
+            }
+            let image = TextureImage::from_gx2(image, TextureFormat::Rgba8).unwrap();
+            shader.samplers[0].image = Some(Arc::new(image));
+            shader.samplers[0].matrix = None;
+            let c = shader.cafe.as_mut().unwrap();
+            c.set_centers(Vec2::new(15., 10.), Vec2::default(), Vec2::new(1., 1.));
+            let mut quad = [[-2., 3.], [25., 3.], [25., 21.], [-2., 21.]].map(|pos| Vertex {
+                pos,
+                color: [255., 120., 45., 180.],
+                uv: [[0.; 2]; 3],
+            });
+            let mut target = Target::new(30, 20);
+            target.clear(Rgba::new(10, 122, 230, 170));
+            let mut reference = target.clone();
+            assert!(draw_rect(
+                &mut target,
+                &quad,
+                c,
+                &shader.samplers,
+                &shader.blend
+            ));
+            draw_quad(&mut reference, &shader, &quad);
+            assert_eq!(target, reference);
+            assert_ne!(target.pixel(13, 9), target.pixel(28, 9));
+            quad[0].color[1] = 0.;
+            assert!(!draw_rect(
+                &mut target,
+                &quad,
+                shader.cafe.as_ref().unwrap(),
+                &shader.samplers,
+                &shader.blend
+            ));
+        }
     }
 
     #[test]

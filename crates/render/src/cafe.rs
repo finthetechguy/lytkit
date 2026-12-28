@@ -137,20 +137,39 @@ impl Combiner {
         }
     }
 
+    pub(crate) fn uses_projection(&self) -> bool {
+        self.projections[0].is_some()
+    }
+
+    pub(crate) fn solid(&self, samplers: &[Sampler]) -> bool {
+        match samplers {
+            [] => true,
+            [map] => {
+                !self.uses_projection()
+                    && !self.displacement_maps[0]
+                    && map.matrix.is_none()
+                    && map.image.as_ref().is_some_and(|img| img.is_white())
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn shade(&self, frag: &Fragment, samplers: &[Sampler]) -> [u8; 4] {
         let count = samplers.len().min(3);
         let sample = |i: usize, shift| {
             let sampler = &samplers[i];
-            let mut f = *frag;
-            if let (Some(p), Some(img)) = (self.projections[i], &sampler.image) {
-                let set = sampler.uv_set.min(2);
-                (f.uv[set], f.gradients[set]) = p.uv(
+            let (uv, gradient) = if let (Some(p), Some(img)) = (self.projections[i], &sampler.image)
+            {
+                p.uv(
                     frag.x as f32 + 0.5,
                     frag.y as f32 + 0.5,
                     Vec2::new(img.width() as f32, img.height() as f32),
-                );
-            }
-            let rgba = sampler.sample_shifted_f32(&f, shift);
+                )
+            } else {
+                let set = sampler.uv_set.min(2);
+                (frag.uv[set], frag.gradients[set])
+            };
+            let rgba = sampler.sample_shifted_f32(uv, gradient, shift);
             if self.displacement_maps[i]
                 && let Some(image) = &sampler.image
             {
@@ -158,13 +177,20 @@ impl Combiner {
             }
             rgba
         };
+        if count == 1 {
+            return self.run_f32(frag.color, &[sample(0, [0.; 2])]);
+        }
+        let indirect = (0..count.saturating_sub(1)).find(|&i| matches!(self.modes[i][0], 9..=11));
         let mut tex = [[0.0; 4]; 3];
         for (i, t) in tex[..count].iter_mut().enumerate() {
+            // The shifted samples below replace these maps.
+            if indirect.is_some_and(|stage| i == stage || (i < stage && self.modes[stage][0] == 11))
+            {
+                continue;
+            }
             *t = sample(i, [0.; 2]);
         }
-        let Some(stage) =
-            (0..count.saturating_sub(1)).find(|&i| matches!(self.modes[i][0], 9..=11))
-        else {
+        let Some(stage) = indirect else {
             return self.run_f32(frag.color, &tex[..count]);
         };
         let vector = |i: usize| {
