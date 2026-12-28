@@ -251,7 +251,14 @@ impl Session {
 
     /// Marks the current contents as saved.
     pub fn mark_saved(&mut self) {
-        self.history.mark_saved();
+        self.mark_saved_state(self.state());
+    }
+
+    /// Marks the state written by a save that finished after more edits.
+    ///
+    /// Use the value of [`Session::state`] from the same session when the save began.
+    pub fn mark_saved_state(&mut self, state: u64) {
+        self.history.mark_saved(state);
     }
 
     /// Every file that differs from the archive as it was opened, with its old and new size.

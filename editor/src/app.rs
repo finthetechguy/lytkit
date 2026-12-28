@@ -329,23 +329,20 @@ impl Editor {
     }
 
     fn saved(&mut self, ui: &egui::Ui, file: OpenedFile, ticket: Ticket) {
-        let next = self.after_save.take();
         let Some(document) = &mut self.document else {
             return;
         };
         if ticket.document != self.opened {
             return;
         }
+        let next = self.after_save.take();
         let mut text = format!("Saved {}.", file.name);
         (document.name, document.path) = (file.name, file.path);
         if let Some(path) = &document.path {
             self.settings.add_recent(path);
         }
         document.stored = file.data.into();
-        // An edit made while the user chose a place is not saved.
-        if document.session.state() == ticket.state {
-            document.session.mark_saved();
-        }
+        document.session.mark_saved_state(ticket.state);
         let grown = document.grown();
         if !grown.is_empty() {
             text += " These files are now larger, and some software has a fixed amount of memory for them:\n";

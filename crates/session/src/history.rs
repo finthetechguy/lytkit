@@ -56,8 +56,10 @@ impl History {
         self.state() == self.saved
     }
 
-    pub(crate) fn mark_saved(&mut self) {
-        self.saved = self.state();
+    pub(crate) fn mark_saved(&mut self, state: u64) {
+        if state <= self.last {
+            self.saved = state;
+        }
     }
 
     pub(crate) fn push(&mut self, label: String, files: Vec<(String, Option<Content>, Content)>) {

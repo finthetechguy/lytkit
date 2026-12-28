@@ -346,6 +346,15 @@ fn an_edit_during_the_dialog_stays_unsaved() {
     assert_eq!(saved_x(&path), 1.0);
     assert!(session(&mut harness).is_changed());
 
+    session(&mut harness).undo().unwrap();
+    assert!(!session(&mut harness).is_changed());
+    session(&mut harness).undo().unwrap();
+    assert!(session(&mut harness).is_changed());
+    session(&mut harness).redo().unwrap();
+    assert!(!session(&mut harness).is_changed());
+    session(&mut harness).redo().unwrap();
+    assert!(session(&mut harness).is_changed());
+
     press(&mut harness, Modifiers::COMMAND, Key::S);
     let (save, replies) = asked.borrow_mut().remove(0);
     replies.send(write(save));
