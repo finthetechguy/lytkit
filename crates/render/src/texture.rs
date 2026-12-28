@@ -215,8 +215,8 @@ impl TextureImage {
             let row = wrap_index(libm::floorf(y) as i64, self.padded_height, wrap[1]);
             return self.texel(col, self.padded_height - 1 - row);
         }
-        let fx = libm::floorf(x * 256.0 - 128.0) as i64 - below;
-        let fy = libm::floorf(y * 256.0 - 128.0) as i64 - below;
+        let fx = (libm::floorf(x * 256.0 - 128.0) as i64).saturating_sub(below);
+        let fy = (libm::floorf(y * 256.0 - 128.0) as i64).saturating_sub(below);
         let (ax, ay) = ((fx & 0xff) as u32, (fy & 0xff) as u32);
         let cols = [
             wrap_index(fx >> 8, self.padded_width, wrap[0]),
@@ -258,14 +258,16 @@ impl TextureImage {
         let fy = y - 0.5;
         let x0 = libm::floorf(fx);
         let y0 = libm::floorf(fy);
-        let (ax, ay) = (fx - x0, fy - y0);
+        // A finite coordinate can overflow when scaled to texels.
+        let ax = if fx.is_finite() { fx - x0 } else { 0.0 };
+        let ay = if fy.is_finite() { fy - y0 } else { 0.0 };
         let cols = [
             wrap_index(x0 as i64, self.padded_width, wrap[0]),
-            wrap_index(x0 as i64 + 1, self.padded_width, wrap[0]),
+            wrap_index((x0 as i64).saturating_add(1), self.padded_width, wrap[0]),
         ];
         let rows = [
             wrap_index(y0 as i64, self.padded_height, wrap[1]),
-            wrap_index(y0 as i64 + 1, self.padded_height, wrap[1]),
+            wrap_index((y0 as i64).saturating_add(1), self.padded_height, wrap[1]),
         ];
         let weights = if self.bc5.is_empty() {
             [
@@ -430,6 +432,22 @@ mod tests {
     use lytkit_texture::{Image, encode};
 
     const CLAMP: [Wrap; 2] = [Wrap::Clamp, Wrap::Clamp];
+
+    #[test]
+    fn large_linear_coordinates_clamp_to_the_edge() {
+        let t = ramp(8, 8);
+        for (uv, expected) in [
+            ([-1e25, 1e25], [0, 70, 7, 255]),
+            ([1e25, -1e25], [70, 0, 7, 255]),
+            ([f32::MAX, -f32::MAX], [70, 0, 7, 255]),
+        ] {
+            assert_eq!(t.sample_below(uv, CLAMP, Filter::Linear, 2), expected);
+            assert_eq!(
+                t.sample_f32(uv, CLAMP, Filter::Linear),
+                expected.map(|c| f32::from(c) / 255.)
+            );
+        }
+    }
 
     #[test]
     fn console_rounding_reads_lower() {
