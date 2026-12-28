@@ -13,10 +13,8 @@ impl Linear {
     const IDENTITY: Linear = Linear([1.0, 0.0, 0.0, 1.0]);
 
     fn of(matrix: &Mtx34) -> Linear {
-        let zero = matrix.transform_2d(Vec2::default());
-        let x = matrix.transform_2d(Vec2::new(1.0, 0.0));
-        let y = matrix.transform_2d(Vec2::new(0.0, 1.0));
-        Linear([x.x - zero.x, y.x - zero.x, x.y - zero.y, y.y - zero.y])
+        let [[a, b, _, _], [c, d, _, _], _] = matrix.m;
+        Linear([a, b, c, d])
     }
 
     fn apply(self, v: Vec2) -> Vec2 {

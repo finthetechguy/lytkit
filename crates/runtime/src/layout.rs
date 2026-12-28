@@ -289,10 +289,14 @@ impl Pane {
     /// True if a screen point (Y up, from the screen centre) is inside the pane's rectangle, edges
     /// included. Uses the matrices from the last [`Layout::calculate`].
     pub fn hit_test(&self, point: Vec2) -> bool {
-        let Some(inverse) = self.global_matrix.inverse() else {
+        // Drawing drops Z, so invert only the projected axes.
+        let [[a, b, _, tx], [c, d, _, ty], _] = self.global_matrix.m;
+        let det = a * d - b * c;
+        if det.abs() <= 1e-6 || !det.is_finite() {
             return false;
-        };
-        let local = inverse.transform_2d(point);
+        }
+        let (x, y) = (point.x - tx, point.y - ty);
+        let local = Vec2::new((d * x - b * y) / det, (a * y - c * x) / det);
         let tl = self.top_left();
         let (x0, x1) = (tl.x, tl.x + self.size.x);
         let (y0, y1) = (tl.y - self.size.y, tl.y);
@@ -1009,6 +1013,24 @@ mod tests {
                 assert_eq!((text.position_x, text.position_y), (column, row));
             }
         }
+    }
+
+    #[test]
+    fn hit_test_follows_the_projected_rectangle() {
+        let mut layout = layout();
+        let pane = &mut layout.panes_mut()[0];
+        pane.size = Vec2::new(64., 32.);
+        let tl = pane.top_left();
+        let center = Vec2::new(tl.x + 32., tl.y - 16.);
+        for angle in [Vec3::new(60., 0., 12.), Vec3::new(0., 60., 12.)] {
+            pane.global_matrix = Mtx34::srt(Vec3::new(25., -10., 150.), angle, Vec2::new(-1., 2.));
+            let project = |p| pane.global_matrix.transform_2d(p);
+            assert!(pane.hit_test(project(center)));
+            assert!(!pane.hit_test(project(Vec2::new(tl.x - 1., center.y))));
+            assert!(!pane.hit_test(project(Vec2::new(center.x, tl.y + 1.))));
+        }
+        pane.global_matrix = Mtx34::srt(Vec3::default(), Vec3::new(90., 0., 0.), Vec2::new(1., 1.));
+        assert!(!pane.hit_test(pane.global_matrix.transform_2d(center)));
     }
 
     #[test]
