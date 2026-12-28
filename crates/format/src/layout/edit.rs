@@ -488,38 +488,52 @@ impl Removal {
 
     fn update_tree(self, node: &mut PaneNode, version: Option<u32>) -> Result<()> {
         self.update(&mut node.pane.kind)?;
-        if let Some(version) = version
-            && let Some(part) = node.pane.cafe_part()?
-        {
-            let mut changes = Vec::new();
-            for section in part.overrides.into_iter().filter_map(|o| o.pane) {
-                let mut reader = section.reader();
-                reader.cafe = Some(version);
-                let mut pane = Pane::read(section.magic, &mut reader)?;
-                if self.update(&mut pane.kind)? {
-                    let mut writer = Writer::new(Endian::Big);
-                    writer.cafe = Some(version);
-                    pane.write(&mut writer)?;
-                    if writer.pos() != section.body.data().len() {
-                        return Err(Error::invalid(
-                            "override pane changed size",
-                            section.offset(),
-                        ));
-                    }
-                    changes.push((section.body.base(), writer.into_inner()));
-                }
-            }
-            // Keep the original offsets and padding of the part.
-            if let PaneKind::Part { body } = node.pane.kind.content_mut() {
-                for (start, bytes) in changes {
-                    body[start..start + bytes.len()].copy_from_slice(&bytes);
-                }
-            }
+        if let Some(version) = version {
+            self.update_part(&mut node.pane, version, 0)?;
         }
         for child in &mut node.children {
             self.update_tree(child, version)?;
         }
         Ok(())
+    }
+
+    fn update_part(self, owner: &mut Pane, version: u32, depth: usize) -> Result<bool> {
+        let Some(part) = owner.cafe_part()? else {
+            return Ok(false);
+        };
+        if depth >= 32 {
+            return Err(Error::invalid("too many nested parts", 0));
+        }
+        let mut changes = Vec::new();
+        let mut seen = BTreeSet::new();
+        for section in part.overrides.into_iter().filter_map(|o| o.pane) {
+            if !seen.insert(section.offset()) {
+                continue;
+            }
+            let mut reader = section.reader();
+            reader.cafe = Some(version);
+            let mut pane = Pane::read(section.magic, &mut reader)?;
+            if self.update(&mut pane.kind)? || self.update_part(&mut pane, version, depth + 1)? {
+                let mut writer = Writer::new(Endian::Big);
+                writer.cafe = Some(version);
+                pane.write(&mut writer)?;
+                if writer.pos() != section.body.data().len() {
+                    return Err(Error::invalid(
+                        "override pane changed size",
+                        section.offset(),
+                    ));
+                }
+                changes.push((section.body.base(), writer.into_inner()));
+            }
+        }
+        // Keep the original offsets and padding of the part.
+        let changed = !changes.is_empty();
+        if let PaneKind::Part { body } = owner.kind.content_mut() {
+            for (start, bytes) in changes {
+                body[start..start + bytes.len()].copy_from_slice(&bytes);
+            }
+        }
+        Ok(changed)
     }
 }
 

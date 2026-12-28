@@ -269,6 +269,12 @@ fn add_and_remove_textures_and_fonts_with_fixup() {
 
 #[test]
 fn part_replacements_keep_their_material_and_font() {
+    for depth in 1..=3 {
+        check_replacement_indices(depth);
+    }
+}
+
+fn check_replacement_indices(depth: usize) {
     use lytkit_format::layout::{OwnedOverride, OwnedPart};
 
     let version = 0x0502_0000;
@@ -280,7 +286,7 @@ fn part_replacements_keep_their_material_and_font() {
     };
     text.font = font;
     text.material = 2;
-    let part = OwnedPart {
+    let wrap = |replacement: Pane| OwnedPart {
         layout: "label".into(),
         scale: Vec2::new(1., 1.),
         overrides: vec![OwnedOverride {
@@ -293,9 +299,14 @@ fn part_replacements_keep_their_material_and_font() {
     };
     let root = file.root_pane_mut().unwrap();
     root.children.clear();
-    *root.pane.kind.content_mut() = PaneKind::Part {
-        body: part.write(version).unwrap(),
-    };
+    for _ in 0..depth {
+        let mut parent = root.pane.clone();
+        *parent.kind.content_mut() = PaneKind::Part {
+            body: wrap(replacement).write(version).unwrap(),
+        };
+        replacement = parent;
+    }
+    root.pane = replacement;
     let before = file.write().unwrap();
     assert!(file.remove_material(2).is_err());
     assert!(file.remove_font(1).is_err());
@@ -304,13 +315,15 @@ fn part_replacements_keep_their_material_and_font() {
     file.remove_material(1).unwrap();
     file.remove_font(0).unwrap();
     let back = Layout::read(&file.write().unwrap()).unwrap();
-    let PaneKind::Part { body } = back.root_pane().unwrap().pane.kind.content() else {
-        unreachable!()
-    };
-    let read = OwnedPart::read(body, version).unwrap();
-    let PaneKind::Text(text) = read.overrides[0].pane.as_ref().unwrap().kind.content() else {
-        unreachable!()
-    };
+    let mut pane = back.root_pane().unwrap().pane.clone();
+    for _ in 0..depth {
+        let PaneKind::Part { body } = pane.kind.content() else {
+            unreachable!()
+        };
+        let mut read = OwnedPart::read(body, version).unwrap();
+        pane = read.overrides[0].pane.take().unwrap();
+    }
+    let text = pane.as_text().unwrap();
     assert_eq!((text.material, text.font), (1, 0));
     assert_eq!(back.materials()[1].name.to_str(), "T_Text");
     assert_eq!(back.fonts()[0], "extra.bffnt");
