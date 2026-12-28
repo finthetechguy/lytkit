@@ -327,6 +327,9 @@ impl AlphaCompare {
 /// Ops are 0 off, 1 add, 2 subtract, 3 reverse subtract, 4 min, 5 max. Factors are 0 zero, 1 one, 2 target
 /// colour, 3 one minus target colour, 4 source alpha, 5 one minus source alpha, 6 target alpha, 7 one minus
 /// target alpha, 8 source colour, 9 one minus source colour.
+///
+/// Factors 2 and 3 are the source colour instead in `dst` of 3DS layouts, and in both factors of Wii U
+/// layouts of version 2. These files have no factors 8 and 9.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BlendMode {
     /// The operation.

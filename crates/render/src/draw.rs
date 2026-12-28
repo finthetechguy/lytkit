@@ -203,8 +203,12 @@ impl<'r> Renderer<'r> {
             .and_then(|s| s.image.as_ref())
             .is_some_and(|t| t.is_luminance());
         let tev = TevProgram::new(file, state, luminance);
-        let mut shader = MaterialShader::new(samplers, tev, BlendState::new(file))
-            .with_color_rounding(self.color_rounding);
+        let mut shader = MaterialShader::new(
+            samplers,
+            tev,
+            BlendState::for_layout(file, layout.resource()),
+        )
+        .with_color_rounding(self.color_rounding);
         shader.cafe = layout
             .resource()
             .cafe_materials()
@@ -348,7 +352,7 @@ impl Draw<'_, '_> {
         let mut glyphs = pane.layout_text(&font);
         glyphs.sort_by_key(|g| g.sheet);
         let (top, bottom) = (pane.vertex_color(0), pane.vertex_color(2));
-        let blend = BlendState::new(file);
+        let blend = BlendState::for_layout(file, layout.resource());
         let mut shader: Option<(usize, Option<MaterialShader>)> = None;
         for g in glyphs {
             if shader.as_ref().is_none_or(|(sheet, _)| *sheet != g.sheet) {

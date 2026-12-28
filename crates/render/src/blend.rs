@@ -4,6 +4,7 @@
 //! rounded once. Logic operations are ignored.
 
 use lytkit_format::layout::{AlphaCompare, BlendMode, Material as MaterialFile};
+use lytkit_format::{Flavor, Layout as LayoutFile};
 
 use crate::raster::to_u8;
 use crate::tev::div255;
@@ -24,7 +25,9 @@ pub mod op {
     pub const MAX: u8 = 5;
 }
 
-/// Blend factors, as `mat1` numbers them.
+/// Blend factors, as `mat1` numbers them since version 3 of Wii U layouts.
+///
+/// Older files number the colour factors in other ways, which [`BlendState::for_layout`] translates.
 pub mod factor {
     /// 0.
     pub const ZERO: u8 = 0;
@@ -81,6 +84,16 @@ impl BlendState {
         }
     }
 
+    /// The state of a material in `layout`, whose console and version decide what the factors mean.
+    pub fn for_layout(file: &MaterialFile, layout: &LayoutFile) -> BlendState {
+        let state = BlendState::new(file);
+        BlendState {
+            color: translate(state.color, layout),
+            alpha: translate(state.alpha, layout),
+            ..state
+        }
+    }
+
     /// True if a fragment with this alpha passes the alpha test.
     pub fn passes(&self, alpha: u8) -> bool {
         let Some(test) = &self.alpha_test else {
@@ -105,6 +118,29 @@ impl BlendState {
             let mode = if c == 3 { &self.alpha } else { &self.color };
             channel(mode, src, dst, c)
         })
+    }
+}
+
+/// Gives the factors of an older file the numbers in [`factor`].
+fn translate(mode: BlendMode, layout: &LayoutFile) -> BlendMode {
+    let source_color = |f| match f {
+        2 => factor::SRC_COLOR,
+        3 => factor::ONE_MINUS_SRC_COLOR,
+        _ => f,
+    };
+    let old = layout.header.version < 0x0300_0000;
+    match layout.flavor() {
+        // The 3DS has one table for each side.
+        Flavor::Ctr => BlendMode {
+            dst: source_color(mode.dst),
+            ..mode
+        },
+        Flavor::Cafe if old => BlendMode {
+            src: source_color(mode.src),
+            dst: source_color(mode.dst),
+            ..mode
+        },
+        _ => mode,
     }
 }
 
@@ -212,6 +248,46 @@ mod tests {
         assert_eq!(f(ONE_MINUS_SRC_COLOR, ZERO), [43, 61, 0, 64]);
         assert_eq!(f(ONE_MINUS_SRC_ALPHA, SRC_ALPHA), [125, 125, 128, 96]);
         assert_eq!(f(12, ZERO), SRC);
+    }
+
+    #[test]
+    fn factors_of_each_console_and_version() {
+        use factor::*;
+        let mut file = fixtures::layout().materials()[1].clone();
+        let mut factors = |layout: &LayoutFile, src, dst| {
+            file.blend = Some(mode(op::ADD, src, dst));
+            file.blend_alpha = file.blend;
+            let state = BlendState::for_layout(&file, layout);
+            assert_eq!(state.alpha, state.color);
+            (state.color.src, state.color.dst)
+        };
+        let ctr = fixtures::layout();
+        assert_eq!(factors(&ctr, 2, 2), (DST_COLOR, SRC_COLOR));
+        let inverse = (ONE_MINUS_DST_COLOR, ONE_MINUS_SRC_COLOR);
+        assert_eq!(factors(&ctr, 3, 3), inverse);
+        let old = fixtures::cafe_layout(0x0202_0000);
+        assert_eq!(factors(&old, 2, 2), (SRC_COLOR, SRC_COLOR));
+        let inverse = (ONE_MINUS_SRC_COLOR, ONE_MINUS_SRC_COLOR);
+        assert_eq!(factors(&old, 3, 3), inverse);
+        let new = fixtures::cafe_layout(0x0502_0000);
+        for f in 0..10 {
+            assert_eq!(factors(&new, f, f), (f, f));
+            if f != 2 && f != 3 {
+                assert_eq!(factors(&ctr, f, f), (f, f));
+                assert_eq!(factors(&old, f, f), (f, f));
+            }
+        }
+    }
+
+    #[test]
+    fn a_white_shadow_changes_nothing() {
+        let layout = fixtures::layout();
+        let mut file = layout.materials()[1].clone();
+        file.blend = Some(mode(op::ADD, 0, 2));
+        file.blend_alpha = None;
+        let state = BlendState::for_layout(&file, &layout);
+        assert_eq!(state.blend([255; 4], DST), DST);
+        assert_eq!(state.blend([128, 128, 128, 255], DST), [25, 75, 128, 64]);
     }
 
     #[test]
