@@ -369,3 +369,22 @@ fn the_sample_opens_and_the_host_learns_of_changes() {
     assert_eq!(harness.state().picture_hash().unwrap(), first);
     assert_eq!(*told.borrow(), [true, false]);
 }
+
+#[test]
+fn narrow_window_keeps_the_canvas_and_editing_controls_reachable() {
+    let host = FakeHost {
+        open: vec![opened("visible.arc", fixtures::visible_archive())],
+        ..FakeHost::default()
+    };
+    let mut harness = start_sized(host, egui::vec2(360., 720.));
+    click(&mut harness, "Open archive");
+    let area = harness.get_by_label("Canvas").rect();
+    assert!(area.width() > 300. && area.right() <= 360., "{area:?}");
+    let picture = harness.state().picture_hash().unwrap();
+    click(&mut harness, "Browse");
+    click(&mut harness, "P_Picture");
+    click(&mut harness, "Inspect");
+    click(&mut harness, "Visible");
+    click(&mut harness, "Preview");
+    assert_ne!(harness.state().picture_hash().unwrap(), picture);
+}

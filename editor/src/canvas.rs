@@ -141,18 +141,16 @@ impl Canvas {
         Some(self.placed?.to_window(pixel))
     }
 
-    /// Shows the picture and applies a drag. An error tells why a pane was not changed.
-    pub(crate) fn show(
+    pub(crate) fn prepare(
         &mut self,
-        ui: &mut egui::Ui,
+        ui: &egui::Ui,
         id: u64,
-        document: &mut Document,
+        document: &Document,
         settings: &Settings,
-    ) -> Result<(), String> {
+    ) {
         let Some(layout) = document.layout.clone() else {
             (self.asked, self.drawn) = (None, None);
-            ui.centered_and_justified(|ui| ui.label("This archive has no layouts."));
-            return Ok(());
+            return;
         };
         let place = Place {
             document: id,
@@ -160,6 +158,18 @@ impl Canvas {
             screen: document.screen,
         };
         self.draw(ui, place, document, settings);
+    }
+
+    /// Shows the picture and applies a drag.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        document: &mut Document,
+    ) -> Result<(), String> {
+        if document.layout.is_none() {
+            ui.centered_and_justified(|ui| ui.label("This archive has no layouts."));
+            return Ok(());
+        }
         self.toolbar(ui, document);
         match &self.drawn {
             Some((_, Ok(_))) => return self.picture(ui, document),
@@ -177,6 +187,7 @@ impl Canvas {
     fn draw(&mut self, ui: &egui::Ui, place: Place, document: &Document, settings: &Settings) {
         if self.asked.as_ref().is_none_or(|key| key.place != place) {
             self.drawn = None;
+            self.placed = None;
             (self.zoom, self.pan, self.clicked) = (None, Vec2::ZERO, None);
             self.drag = None;
         }
@@ -235,7 +246,7 @@ impl Canvas {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, document: &mut Document) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if let Some(Ok(layout)) = document.current() {
                 for screen in Screen::choices(&layout) {
                     ui.selectable_value(&mut document.screen, screen, screen_name(screen));

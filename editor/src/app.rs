@@ -57,6 +57,13 @@ struct Message {
     error: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Browse,
+    Preview,
+    Inspect,
+}
+
 /// The editor.
 pub struct Editor {
     host: Box<dyn Host>,
@@ -66,6 +73,7 @@ pub struct Editor {
     // Counts the opened archives, so that the pictures of one are not used for the next.
     opened: u64,
     canvas: Canvas,
+    tab: Tab,
     properties: Properties,
     tree: Tree,
     settings: Settings,
@@ -91,6 +99,7 @@ impl Editor {
             document: None,
             opened: 0,
             canvas: Canvas::new(context),
+            tab: Tab::Preview,
             properties: Properties::default(),
             tree: Tree::default(),
             settings: Settings::default(),
@@ -192,6 +201,7 @@ impl Editor {
                 if let Some(path) = &document.path {
                     self.settings.add_recent(path);
                 }
+                self.tab = Tab::Preview;
                 self.document = Some(document);
                 self.properties = Properties::default();
                 self.tree.reset();
@@ -443,10 +453,11 @@ impl Editor {
                 let text = if count > 0 { text.color(color) } else { text };
                 ui.toggle_value(&mut self.problems.is_open, text);
                 ui.separator();
-                ui.label(&document.name);
                 if changed {
                     ui.weak("Not saved");
                 }
+                ui.add(egui::Label::new(&document.name).truncate())
+                    .on_hover_text(&document.name);
             }
         });
         if let Some(action) = chosen {
@@ -604,26 +615,42 @@ impl Editor {
             });
             return;
         };
-        let mut failed = None;
-        self.tree.dialog(ui, document);
-        egui::Panel::left("files")
-            .default_size(260.0)
-            .show(ui, |ui| {
-                egui::ScrollArea::both()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        tree::files(ui, document);
-                        ui.separator();
-                        failed = self.tree.show(ui, document).err();
-                    });
+        let narrow = ui.available_width() < 860.;
+        if narrow {
+            let before = self.tab;
+            egui::Panel::top("views").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.tab, Tab::Browse, "Browse");
+                    ui.selectable_value(&mut self.tab, Tab::Preview, "Preview");
+                    ui.selectable_value(&mut self.tab, Tab::Inspect, "Inspect");
+                });
             });
-        let seconds = ui.input(|i| i.stable_dt);
-        document.player.advance(&document.session, seconds);
-        if document.player.is_playing() {
-            ui.ctx().request_repaint();
+            if before != self.tab {
+                self.properties.finish(document);
+                self.canvas.let_go();
+                document.session.end_gesture();
+            }
         }
-        if document.layout.is_some() && !document.files(FileKind::Animation).is_empty() {
-            egui::Panel::bottom("animations").show(ui, |ui| player::show(ui, document));
+        let preview = !narrow || self.tab == Tab::Preview;
+        self.tree.dialog(ui, document);
+        let mut failed = None;
+        if !narrow {
+            failed = egui::Panel::left("files")
+                .default_size(260.0)
+                .show(ui, |ui| browse(ui, &mut self.tree, document))
+                .inner
+                .err();
+        }
+        if preview {
+            document
+                .player
+                .advance(&document.session, ui.input(|i| i.stable_dt));
+            if document.player.is_playing() {
+                ui.ctx().request_repaint();
+            }
+            if document.layout.is_some() && !document.files(FileKind::Animation).is_empty() {
+                egui::Panel::bottom("animations").show(ui, |ui| player::show(ui, document));
+            }
         }
         let picture = self.canvas.frame().map_or(&[][..], |f| &f.problems);
         let shared = (&**self.settings.shared(), self.settings.version());
@@ -632,16 +659,25 @@ impl Editor {
         if self.problems.is_open {
             egui::Panel::bottom("problems").show(ui, |ui| self.problems.show(ui, document));
         }
-        let mut refused = None;
-        egui::Panel::right("properties")
-            .default_size(300.0)
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| refused = self.properties.show(ui, document).err());
-            });
-        let canvas = egui::CentralPanel::default().show(ui, |ui| {
-            self.canvas.show(ui, self.opened, document, &self.settings)
+        if !narrow {
+            let result = egui::Panel::right("properties")
+                .default_size(300.0)
+                .show(ui, |ui| inspect(ui, &mut self.properties, document));
+            failed = failed.or(result.inner.err());
+        }
+        let center = egui::CentralPanel::default().show(ui, |ui| {
+            let result = match (narrow, self.tab) {
+                (true, Tab::Browse) => browse(ui, &mut self.tree, document),
+                (true, Tab::Inspect) => inspect(ui, &mut self.properties, document),
+                _ => Ok(()),
+            };
+            self.canvas
+                .prepare(ui, self.opened, document, &self.settings);
+            if preview {
+                self.canvas.show(ui, document)
+            } else {
+                result
+            }
         });
         match self.properties.take_ask() {
             Some(Ask::Replace(path, format)) => {
@@ -656,9 +692,33 @@ impl Editor {
             Some(Ask::Export(file)) => self.host.export(file, self.replies.clone()),
             None => {}
         }
-        failed = failed.or(refused).or(canvas.inner.err());
+        failed = failed.or(center.inner.err());
         if let Some(error) = failed {
             self.fail(error);
         }
     }
+}
+
+fn browse(ui: &mut egui::Ui, tree: &mut Tree, document: &mut Document) -> Result<(), String> {
+    egui::ScrollArea::both()
+        .id_salt("files")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            tree::files(ui, document);
+            ui.separator();
+            tree.show(ui, document)
+        })
+        .inner
+}
+
+fn inspect(
+    ui: &mut egui::Ui,
+    properties: &mut Properties,
+    document: &mut Document,
+) -> Result<(), String> {
+    egui::ScrollArea::vertical()
+        .id_salt("properties")
+        .auto_shrink([false, false])
+        .show(ui, |ui| properties.show(ui, document))
+        .inner
 }

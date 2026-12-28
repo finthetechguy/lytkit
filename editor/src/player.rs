@@ -135,7 +135,7 @@ pub(crate) fn show(ui: &mut egui::Ui, document: &mut Document) {
     let session = &document.session;
     let player = &mut document.player;
     let layout_path = document.layout.as_deref().unwrap_or_default();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.menu_button("Animations", |ui| {
             if let Some(path) = menu(ui, player, layout_path, &names) {
                 player.toggle(session, &path);
@@ -171,7 +171,7 @@ pub(crate) fn show(ui: &mut egui::Ui, document: &mut Document) {
     });
     let mut removed = None;
     for shown in &mut player.shown {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let remove = ui.small_button("×");
             fields::name(&remove, &format!("Stop showing {}", shown.path));
             if remove.clicked() {
