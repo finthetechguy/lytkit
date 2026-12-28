@@ -10,8 +10,9 @@ use crate::layout::group::{CafeGroupNode, Group, GroupNode};
 use crate::layout::material::{CafeMaterial, CafeMaterials, Material, Materials};
 use crate::layout::names::NameList;
 use crate::layout::pane::{PaneKind, PaneNode};
-use crate::layout::{Block, Layout};
+use crate::layout::{Block, Layout, Pane};
 use crate::text::FixedName;
+use crate::{Endian, Writer};
 
 impl Layout {
     /// Adds `node` under `parent` at `index` (or at the end when `None`).
@@ -134,21 +135,12 @@ impl Layout {
         }
         let target =
             u16::try_from(index).map_err(|_| Error::invalid("material index out of range", 0))?;
-        if let Some(root) = self.root_pane() {
-            for node in root.iter() {
-                if pane_uses_material(&node.pane.kind, target) {
-                    return Err(Error::invalid("material is still used by a pane", 0));
-                }
-            }
-        }
+        self.shift_indices(Removal::Material(target))?;
         let removed = self.ensure_materials_block().materials.remove(index);
         if let Some(v) = self.cafe_materials_mut()
             && index < v.extra.len()
         {
             v.extra.remove(index);
-        }
-        if let Some(root) = self.root_pane_mut() {
-            fixup_material_indices(root, target);
         }
         Ok(removed)
     }
@@ -308,20 +300,20 @@ impl Layout {
         }
         let target =
             u16::try_from(index).map_err(|_| Error::invalid("font index out of range", 0))?;
-        if let Some(root) = self.root_pane() {
-            for node in root.iter() {
-                if let PaneKind::Text(t) = node.pane.kind.content()
-                    && t.font == target
-                {
-                    return Err(Error::invalid("font is still used by a text box", 0));
-                }
-            }
-        }
+        self.shift_indices(Removal::Font(target))?;
         let removed = self.ensure_fonts_block().names.remove(index);
-        if let Some(root) = self.root_pane_mut() {
-            fixup_font_indices(root, target);
-        }
         Ok(removed)
+    }
+
+    fn shift_indices(&mut self, removal: Removal) -> Result<()> {
+        let version = (self.flavor() == Flavor::Cafe).then_some(self.header.version);
+        if let Some(root) = self.root_pane_mut() {
+            // A later pane can still refuse the removal.
+            let mut updated = root.clone();
+            removal.update_tree(&mut updated, version)?;
+            *root = updated;
+        }
+        Ok(())
     }
 
     fn ensure_textures_block(&mut self) -> &mut NameList {
@@ -456,54 +448,78 @@ fn reorder_pane_in(parent: &mut PaneNode, name: &str, new_index: usize) -> Resul
     Err(Error::invalid("pane not found", 0))
 }
 
-fn pane_uses_material(kind: &PaneKind, index: u16) -> bool {
-    match kind.content() {
-        PaneKind::Picture(p) => p.material == index,
-        PaneKind::Text(t) => t.material == index,
-        PaneKind::Window(w) => {
-            w.content.material == index || w.frames.iter().any(|f| f.material == index)
-        }
-        _ => false,
-    }
+#[derive(Clone, Copy)]
+enum Removal {
+    Material(u16),
+    Font(u16),
 }
 
-fn fixup_material_indices(node: &mut PaneNode, removed: u16) {
-    match node.pane.kind.content_mut() {
-        PaneKind::Picture(p) => {
-            if p.material > removed {
-                p.material -= 1;
-            }
+impl Removal {
+    fn shift(self, index: &mut u16) -> Result<bool> {
+        let (removed, message) = match self {
+            Self::Material(i) => (i, "material is still used by a pane"),
+            Self::Font(i) => (i, "font is still used by a text box"),
+        };
+        if *index == removed {
+            return Err(Error::invalid(message, 0));
         }
-        PaneKind::Text(t) => {
-            if t.material > removed {
-                t.material -= 1;
-            }
+        if *index > removed && *index != u16::MAX {
+            *index -= 1;
+            return Ok(true);
         }
-        PaneKind::Window(w) => {
-            if w.content.material > removed {
-                w.content.material -= 1;
+        Ok(false)
+    }
+
+    fn update(self, kind: &mut PaneKind) -> Result<bool> {
+        match (self, kind.content_mut()) {
+            (Self::Font(_), PaneKind::Text(t)) => self.shift(&mut t.font),
+            (Self::Material(_), PaneKind::Picture(p)) => self.shift(&mut p.material),
+            (Self::Material(_), PaneKind::Text(t)) => self.shift(&mut t.material),
+            (Self::Material(_), PaneKind::Window(w)) => {
+                let mut changed = self.shift(&mut w.content.material)?;
+                for frame in &mut w.frames {
+                    changed |= self.shift(&mut frame.material)?;
+                }
+                Ok(changed)
             }
-            for f in &mut w.frames {
-                if f.material > removed {
-                    f.material -= 1;
+            _ => Ok(false),
+        }
+    }
+
+    fn update_tree(self, node: &mut PaneNode, version: Option<u32>) -> Result<()> {
+        self.update(&mut node.pane.kind)?;
+        if let Some(version) = version
+            && let Some(part) = node.pane.cafe_part()?
+        {
+            let mut changes = Vec::new();
+            for section in part.overrides.into_iter().filter_map(|o| o.pane) {
+                let mut reader = section.reader();
+                reader.cafe = Some(version);
+                let mut pane = Pane::read(section.magic, &mut reader)?;
+                if self.update(&mut pane.kind)? {
+                    let mut writer = Writer::new(Endian::Big);
+                    writer.cafe = Some(version);
+                    pane.write(&mut writer)?;
+                    if writer.pos() != section.body.data().len() {
+                        return Err(Error::invalid(
+                            "override pane changed size",
+                            section.offset(),
+                        ));
+                    }
+                    changes.push((section.body.base(), writer.into_inner()));
+                }
+            }
+            // Keep the original offsets and padding of the part.
+            if let PaneKind::Part { body } = node.pane.kind.content_mut() {
+                for (start, bytes) in changes {
+                    body[start..start + bytes.len()].copy_from_slice(&bytes);
                 }
             }
         }
-        _ => {}
-    }
-    for child in &mut node.children {
-        fixup_material_indices(child, removed);
-    }
-}
-
-fn fixup_font_indices(node: &mut PaneNode, removed: u16) {
-    if let PaneKind::Text(t) = node.pane.kind.content_mut()
-        && t.font > removed
-    {
-        t.font -= 1;
-    }
-    for child in &mut node.children {
-        fixup_font_indices(child, removed);
+        for child in &mut node.children {
+            self.update_tree(child, version)?;
+        }
+        Ok(())
     }
 }
 
