@@ -33,12 +33,20 @@ pub struct Target {
 }
 
 impl Target {
+    fn byte_len(width: usize, height: usize) -> Option<usize> {
+        width.checked_mul(height)?.checked_mul(4)
+    }
+
     /// A transparent black buffer.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer size exceeds the addressable range.
     pub fn new(width: usize, height: usize) -> Target {
         Target {
             width,
             height,
-            pixels: vec![0; width * height * 4],
+            pixels: vec![0; Self::byte_len(width, height).expect("render target too large")],
         }
     }
 
@@ -50,7 +58,7 @@ impl Target {
 
     /// A buffer that starts with `pixels` (R, G, B, A bytes), or `None` if the length does not match.
     pub fn from_rgba(width: usize, height: usize, pixels: Vec<u8>) -> Option<Target> {
-        (pixels.len() == width * height * 4).then_some(Target {
+        (pixels.len() == Self::byte_len(width, height)?).then_some(Target {
             width,
             height,
             pixels,
@@ -131,6 +139,20 @@ mod tests {
         assert_eq!(t.pixel(0, 0), [1, 2, 3, 255]);
         assert!(Target::from_rgba(2, 2, vec![0; 15]).is_none());
         assert!(Target::from_rgba(2, 2, vec![0; 16]).is_some());
+    }
+
+    #[test]
+    fn overflowing_dimensions_are_rejected() {
+        let side = usize::MAX / 2 + 1;
+        assert!(Target::from_rgba(side, 2, Vec::new()).is_none());
+        assert!(Target::from_rgba(side, 1, Vec::new()).is_none());
+        assert!(Target::from_rgba(0, side, Vec::new()).is_some());
+    }
+
+    #[test]
+    #[should_panic(expected = "render target too large")]
+    fn allocation_cannot_wrap_to_zero() {
+        Target::new(usize::MAX / 2 + 1, 1);
     }
 
     #[test]
