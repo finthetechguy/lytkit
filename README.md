@@ -2,7 +2,7 @@
 
 A toolkit for NintendoWare-format layout files. It can read, draw, convert and edit the `.bclyt` and `.bflyt` layouts found in 3DS and Wii U software, along with their animations, textures, fonts and archives.
 
-[Editor in the browser](https://finthetechguy.github.io/lytkit/) · [Wiki](https://github.com/finthetechguy/lytkit/wiki) · [Getting started](https://github.com/finthetechguy/lytkit/wiki/Setup-Overview) · [File formats](https://github.com/finthetechguy/lytkit/wiki/Formats-Overview)
+[Web Editor](https://finthetechguy.github.io/lytkit/) · [Wiki](https://github.com/finthetechguy/lytkit/wiki) · [Getting Started](https://github.com/finthetechguy/lytkit/wiki/Setup-Overview) · [File Formats](https://github.com/finthetechguy/lytkit/wiki/Formats-Overview)
 
 ## Features
 
@@ -45,10 +45,10 @@ Open <https://finthetechguy.github.io/lytkit/> and drop in an archive, or try th
 
 - Move and resize panes on the picture, and change position, text, fonts, colours, materials and groups.
 - Swap textures from PNG files.
-- Play animations on the layout. Animation curves cannot be edited yet.
+- Play animations on the layout.
 - Saving keeps every file that was not changed byte for byte.
 
-See the [editor page](https://github.com/finthetechguy/lytkit/wiki/Tools-Editor) of the wiki.
+See the [editor page](https://github.com/finthetechguy/lytkit/wiki/Tools-Editor) of the wiki for more information.
 
 ## Command line
 
