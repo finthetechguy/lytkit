@@ -34,7 +34,12 @@ fn cafe() -> Session {
             .edit(path, "Set up", |layout| {
                 let version = layout.header.version;
                 let part = OwnedPart {
-                    layout: "layout_2".into(),
+                    layout: if path == CAFE_2 {
+                        "layout_2"
+                    } else {
+                        "Layout_2.BFLYT"
+                    }
+                    .into(),
                     scale: Vec2::new(1.0, 1.0),
                     overrides: vec![OwnedOverride {
                         name: FixedName::new("P_Picture").unwrap(),

@@ -335,10 +335,12 @@ fn find_missing(
         if let Some(part) = layout.part(index) {
             find_missing(part, resources, problems);
         } else if let Ok(Some(part)) = node.pane.cafe_part()
-            && !part.layout.is_empty()
-            && resources.find(&format!("{}.bflyt", part.layout)).is_none()
+            && !part.layout_base().is_empty()
         {
-            problems.insert(format!("{}.bflyt: not found", part.layout));
+            let name = format!("{}.bflyt", part.layout_base());
+            if resources.find(&name).is_none() {
+                problems.insert(format!("{name}: not found"));
+            }
         }
     }
 }

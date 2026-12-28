@@ -477,3 +477,27 @@ fn an_archive_without_layouts_has_no_picture() {
     let view = View::new(Screen::Tv);
     assert!(session.request("a.bflyt", view, &Arc::default()).is_err());
 }
+
+#[test]
+fn missing_part_names_have_one_extension() {
+    let mut session = cafe();
+    for name in ["label.v2", "label.v2.bflyt", "label.v2.BFLYT"] {
+        session
+            .edit(CAFE_5, "Missing part", |layout| {
+                let part = OwnedPart {
+                    layout: name.into(),
+                    scale: Vec2::new(1., 1.),
+                    overrides: Vec::new(),
+                };
+                let body = part.write(layout.header.version)?;
+                let pane = &mut layout.pane_mut("N_Part").unwrap().pane;
+                *pane.kind.content_mut() = PaneKind::Part { body };
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            draw(&session, CAFE_5).problems,
+            ["label.v2.bflyt: not found"]
+        );
+    }
+}

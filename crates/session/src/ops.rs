@@ -655,7 +655,11 @@ fn rename_in_parts(
 ) -> Result<(), Error> {
     let names_pane = |pane: &Pane| {
         pane.cafe_part().ok().flatten().is_some_and(|part| {
-            stem(&part.layout) == placed && part.overrides.iter().any(|o| o.name == *old)
+            part.layout_base()
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case(placed))
+                && part.overrides.iter().any(|o| o.name == *old)
         })
     };
     // A layout that cannot be read is not shown in an editor, so its parts stay as they are.

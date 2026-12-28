@@ -394,7 +394,7 @@ impl Layout {
             let Some(part) = node.pane.cafe_part().map_err(parse)? else {
                 continue;
             };
-            let base = strip_ext(&part.layout, ".bflyt");
+            let base = part.layout_base();
             if base.is_empty() {
                 continue;
             }

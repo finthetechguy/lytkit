@@ -33,6 +33,16 @@ pub struct Override<'a> {
     pub common: Option<&'a [u8]>,
 }
 
+impl Part<'_> {
+    /// The referenced layout path without an optional `.bflyt` extension.
+    pub fn layout_base(&self) -> &str {
+        self.layout
+            .rsplit_once('.')
+            .filter(|(_, ext)| ext.eq_ignore_ascii_case("bflyt"))
+            .map_or(&self.layout, |(base, _)| base)
+    }
+}
+
 impl Pane {
     /// Reads the Wii U property table without copying embedded sections.
     pub fn cafe_part(&self) -> Result<Option<Part<'_>>> {
